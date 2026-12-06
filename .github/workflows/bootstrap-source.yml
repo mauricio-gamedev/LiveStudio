@@ -53,6 +53,7 @@ jobs:
           fi
 
       - name: Refresh checkout after source extraction
+        if: github.event_name != 'pull_request'
         run: |
           git fetch origin "${GITHUB_REF_NAME}"
           git reset --hard "origin/${GITHUB_REF_NAME}"
