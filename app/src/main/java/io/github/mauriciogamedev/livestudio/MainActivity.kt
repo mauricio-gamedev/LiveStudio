@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -53,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var privacyScreenButton: TextView
     private lateinit var privacyImageStatusText: TextView
     private lateinit var privacyImagePreview: ImageView
+    private var privacyImagePreviewBitmap: Bitmap? = null
     private var streamReceiverRegistered = false
 
     private val streamStatusReceiver = object : BroadcastReceiver() {
@@ -313,17 +316,46 @@ class MainActivity : Activity() {
         val savedUri = PrivacyScreenImageStore(this).load()
         if (savedUri.isNullOrBlank()) {
             privacyImageStatusText.text = "Nenhuma imagem própria selecionada. A tela padrão será usada."
-            privacyImagePreview.setImageDrawable(null)
+            setPrivacyImagePreviewBitmap(null)
             privacyImagePreview.visibility = View.GONE
         } else {
             privacyImageStatusText.text = "Imagem própria selecionada • proporção original preservada."
             privacyImagePreview.visibility = View.VISIBLE
-            runCatching { privacyImagePreview.setImageURI(Uri.parse(savedUri)) }
-                .onFailure {
-                    privacyImagePreview.setImageDrawable(null)
-                    privacyImageStatusText.text = "A imagem salva não está acessível. Escolha outro arquivo."
-                }
+            val previewBitmap = loadPrivacyImagePreview(Uri.parse(savedUri))
+            setPrivacyImagePreviewBitmap(previewBitmap)
+            if (previewBitmap == null) {
+                privacyImageStatusText.text = "A imagem salva não está acessível. Escolha outro arquivo."
+            }
         }
+    }
+
+    private fun loadPrivacyImagePreview(uri: Uri): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return@runCatching null
+        }
+        var sampleSize = 1
+        val maxDimension = 1280
+        while (bounds.outWidth / sampleSize > maxDimension || bounds.outHeight / sampleSize > maxDimension) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        }
+    }.getOrNull()
+
+    private fun setPrivacyImagePreviewBitmap(bitmap: Bitmap?) {
+        val previous = privacyImagePreviewBitmap
+        privacyImagePreviewBitmap = bitmap
+        privacyImagePreview.setImageBitmap(bitmap)
+        if (previous != null && previous !== bitmap && !previous.isRecycled) previous.recycle()
     }
 
     private fun updateRunningPrivacyImage(uri: String?) {
