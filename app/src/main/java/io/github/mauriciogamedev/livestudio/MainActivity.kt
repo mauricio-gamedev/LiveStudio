@@ -20,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.text.InputType
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -33,6 +34,7 @@ import io.github.mauriciogamedev.livestudio.data.SceneSnapshotCodec
 import io.github.mauriciogamedev.livestudio.data.StudioDocument
 import io.github.mauriciogamedev.livestudio.editor.ScenePreviewView
 import io.github.mauriciogamedev.livestudio.stream.LiveStreamService
+import io.github.mauriciogamedev.livestudio.stream.PrivacyScreenImageStore
 import io.github.mauriciogamedev.livestudio.stream.StreamConfig
 import io.github.mauriciogamedev.livestudio.stream.StreamCredentialStore
 
@@ -49,6 +51,8 @@ class MainActivity : Activity() {
     private lateinit var streamStatusText: TextView
     private lateinit var streamActionButton: TextView
     private lateinit var privacyScreenButton: TextView
+    private lateinit var privacyImageStatusText: TextView
+    private lateinit var privacyImagePreview: ImageView
     private var streamReceiverRegistered = false
 
     private val streamStatusReceiver = object : BroadcastReceiver() {
@@ -83,6 +87,7 @@ class MainActivity : Activity() {
         }
         streamReceiverRegistered = true
         updateStreamPanel()
+        refreshPrivacyImageControls()
     }
 
     override fun onPause() {
@@ -273,9 +278,75 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun pickPrivacyScreenImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, REQUEST_PRIVACY_SCREEN_IMAGE)
+    }
+
+    private fun applyPrivacyScreenImage(uri: Uri) {
+        val persisted = runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (persisted.isFailure) {
+            toast("Não foi possível manter o acesso à imagem. Escolha o arquivo novamente.")
+            return
+        }
+        PrivacyScreenImageStore(this).save(uri.toString())
+        refreshPrivacyImageControls()
+        updateRunningPrivacyImage(uri.toString())
+        toast("Imagem da Tela Segura salva.")
+    }
+
+    private fun clearPrivacyScreenImage() {
+        PrivacyScreenImageStore(this).clear()
+        refreshPrivacyImageControls()
+        updateRunningPrivacyImage(null)
+        toast("Tela Segura voltou para a imagem padrão.")
+    }
+
+    private fun refreshPrivacyImageControls() {
+        if (!::privacyImageStatusText.isInitialized || !::privacyImagePreview.isInitialized) return
+        val savedUri = PrivacyScreenImageStore(this).load()
+        if (savedUri.isNullOrBlank()) {
+            privacyImageStatusText.text = "Nenhuma imagem própria selecionada. A tela padrão será usada."
+            privacyImagePreview.setImageDrawable(null)
+            privacyImagePreview.visibility = View.GONE
+        } else {
+            privacyImageStatusText.text = "Imagem própria selecionada • proporção original preservada."
+            privacyImagePreview.visibility = View.VISIBLE
+            runCatching { privacyImagePreview.setImageURI(Uri.parse(savedUri)) }
+                .onFailure {
+                    privacyImagePreview.setImageDrawable(null)
+                    privacyImageStatusText.text = "A imagem salva não está acessível. Escolha outro arquivo."
+                }
+        }
+    }
+
+    private fun updateRunningPrivacyImage(uri: String?) {
+        val preferences = getSharedPreferences(LiveStreamService.STATUS_PREFERENCES, MODE_PRIVATE)
+        val state = preferences.getString(LiveStreamService.KEY_STATUS, LiveStreamService.STATUS_IDLE)
+        val active = state == LiveStreamService.STATUS_STREAMING ||
+            state == LiveStreamService.STATUS_CONNECTING ||
+            state == LiveStreamService.STATUS_PREPARING
+        if (!active) return
+        val updateIntent = Intent(this, LiveStreamService::class.java).apply {
+            action = LiveStreamService.ACTION_SET_PRIVACY_IMAGE
+            putExtra(LiveStreamService.EXTRA_PRIVACY_IMAGE_URI, uri)
+        }
+        startService(updateIntent)
+    }
+
     @Deprecated("The simple picker callback is retained for broad Android compatibility in this starter.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PRIVACY_SCREEN_IMAGE) {
+            if (resultCode == RESULT_OK) data?.data?.let(::applyPrivacyScreenImage)
+            return
+        }
         if (requestCode == REQUEST_SCREEN_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) {
                 val serviceIntent = Intent(this, LiveStreamService::class.java).apply {
@@ -684,6 +755,42 @@ class MainActivity : Activity() {
                 topMargin = dp(8)
             }
         )
+        val privacyImagePanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            background = rounded(panelRaised, 10)
+        }
+        privacyImagePanel.addView(label("IMAGEM PERSONALIZADA DA TELA SEGURA", 10, accent, bold = true))
+        privacyImageStatusText = label("", 10, textSecondary)
+        privacyImagePanel.addView(privacyImageStatusText, margins(top = 5, bottom = 7))
+        privacyImagePreview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = false
+            setBackgroundColor(Color.rgb(8, 13, 21))
+            contentDescription = "Prévia da imagem escolhida para a Tela Segura"
+            visibility = View.GONE
+        }
+        privacyImagePanel.addView(
+            privacyImagePreview,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(92)).apply {
+                bottomMargin = dp(8)
+            }
+        )
+        val privacyImageActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        privacyImageActions.addView(
+            miniButton("ESCOLHER IMAGEM") { pickPrivacyScreenImage() },
+            LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+        )
+        privacyImageActions.addView(
+            miniButton("PADRÃO") { clearPrivacyScreenImage() },
+            LinearLayout.LayoutParams(0, dp(40), 0.62f)
+        )
+        privacyImagePanel.addView(privacyImageActions)
+        box.addView(privacyImagePanel, margins(top = 9))
+        refreshPrivacyImageControls()
         box.addView(
             label(
                 "Durante a live, a tela segura oculta toda a composição e silencia o áudio. O mesmo controle fica disponível na notificação da transmissão.",
@@ -927,5 +1034,6 @@ class MainActivity : Activity() {
         private const val REQUEST_BACKGROUND_IMAGE = 4105
         private const val REQUEST_SCREEN_CAPTURE = 4103
         private const val REQUEST_AUDIO_PERMISSION = 4104
+        private const val REQUEST_PRIVACY_SCREEN_IMAGE = 4106
     }
 }
