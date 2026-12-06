@@ -75,7 +75,11 @@ class LiveStreamService : Service(), ConnectChecker {
                 MicrophoneSource()
             }
             val publisher = GenericStream(this, this, NoVideoSource(), audioSource)
+            // Keep the instance owned by the service before preparation so every
+            // failure path releases codecs, sources and GL resources.
+            stream = publisher
             publisher.getGlInterface().setForceRender(true, config.framesPerSecond)
+            publishStatus(STATUS_PREPARING, "Preparando codificação e captura de tela…")
 
             val videoReady = publisher.prepareVideo(
                 config.width,
@@ -96,7 +100,6 @@ class LiveStreamService : Service(), ConnectChecker {
             if (!audioReady) throw IllegalStateException("Não foi possível preparar a captura de áudio.")
 
             publisher.changeVideoSource(ScreenSource(applicationContext, projection))
-            stream = publisher
             publishStatus(STATUS_CONNECTING, "Conectando ao servidor RTMP…")
             publisher.startStream(endpoint)
         } catch (error: Exception) {
@@ -262,6 +265,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val KEY_STATUS = "status"
         const val KEY_MESSAGE = "message"
         const val STATUS_IDLE = "IDLE"
+        const val STATUS_PREPARING = "PREPARING"
         const val STATUS_CONNECTING = "CONNECTING"
         const val STATUS_STREAMING = "STREAMING"
         const val STATUS_ERROR = "ERROR"
