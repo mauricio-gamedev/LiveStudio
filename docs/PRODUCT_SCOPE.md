@@ -39,6 +39,10 @@ Create an Android mobile streaming studio that lets a creator compose a live sce
 - RTMP and RTMPS server URL/key configuration;
 - clear state and diagnostics for capture, encoding, and network transport.
 
+## Planned radio mode (not implemented yet)
+
+Radio streaming will be a separate operating mode, not a game-streaming toggle. The planned foundation is a dedicated audio pipeline with a user-selected local playlist, play/pause/next controls, independent music and microphone gain, and now-playing metadata/artwork. The video compositor can display selected artwork or a radio visual while the audio pipeline sends the program mix. Use Android's document picker for user-selected media and do not bundle or scrape copyrighted music. Start with local files the creator has rights to use; network radio sources and automation can be evaluated after local playback and mixing are stable.
+
 ## Initial validation device
 
 Samsung Galaxy S21 FE 5G, 6 GB RAM. Optimize by measuring frame pacing, thermal behavior, memory pressure, and network stability instead of assuming a fixed performance budget.
