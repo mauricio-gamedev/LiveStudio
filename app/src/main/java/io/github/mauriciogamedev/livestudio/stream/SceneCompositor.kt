@@ -110,11 +110,14 @@ class SceneCompositor(
         privacyImageUri = uri
         renderHandler?.post {
             if (!running) return@post
-            val replacement = uri?.let(::decodeImage)
-            val previous = privacyImageBitmap
-            privacyImageBitmap = replacement
-            if (previous !== replacement && previous != null && !previous.isRecycled) previous.recycle()
-            if (privacyScreenEnabled) renderFrame()
+            synchronized(renderLock) {
+                if (!running) return@synchronized
+                val replacement = uri?.let(::decodeImage)
+                val previous = privacyImageBitmap
+                privacyImageBitmap = replacement
+                if (previous !== replacement && previous != null && !previous.isRecycled) previous.recycle()
+                if (privacyScreenEnabled) renderFrame()
+            }
         }
     }
 
