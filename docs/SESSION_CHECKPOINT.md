@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-0.8.0 — Fixed compositor cadence and sender-side playback diagnostics
+0.9.0 — Compositor allocation/capture pacing and microphone-only privacy mute
 
 ## Implemented
 
@@ -30,9 +30,9 @@
 - Foreground service captures the display into an ImageReader input and renders its frames only inside the selected CAPTURE layer.
 - SceneCompositor draws the complete 720 × 1280 scene into RootEncoder's NoVideoSource SurfaceTexture. Back-to-front order is respected for backgrounds, capture, images, text, QR and Web/chat snapshots; the Live Studio Activity is not the encoder source.
 - The editor canvas pixel width/height are passed into the service. Off-screen Web/chat views are measured at the exact editor viewport size before their snapshots are scaled into the output scene, aligning responsive layout and page zoom with the preview.
-- Privacy screen can be toggled from the stream panel or the persistent foreground notification. It replaces the entire outgoing video with a neutral slate and changes the audio source to NoAudioSource; the RTMP session stays active. Disabling it restores a fresh mixed-audio or microphone source.
+- Privacy screen can be toggled from the stream panel or the persistent foreground notification. It replaces the entire outgoing video with a neutral slate. On Android 10+, it switches audio to internal-playback-only so the physical microphone is blocked while compatible game/media audio continues; before Android 10 it switches to silence. The RTMP session stays active.
 - The user can choose, preview, replace or clear a custom privacy image. Its URI is stored locally with persistable read access and sent to the active service; the compositor displays the complete image in FIT_CENTER without cropping or stretching.
-- The 0.8.0 update retains the 0.6.0 package suffix `.preview.fixed` and the same dedicated persistent PKCS#12 signing key; it can update the installed 0.6.0 app in place. Push builds require three GitHub Actions secrets; PR builds do not receive the private key and their APKs are not valid update artifacts.
+- The 0.9.0 update retains the package suffix `.preview.fixed` and the same dedicated persistent PKCS#12 signing key; it can update the installed 0.8.0 app in place. Push builds require three GitHub Actions secrets; PR builds do not receive the private key and no longer publish installable APK artifacts.
 - The 0.5.0 package remains installed separately. The new 0.6.0 package starts with its own local scenes/config; future 0.8.x updates will install over the same package without uninstalling.
 - Initial publisher profile is 720 × 1280 at 30 FPS; internal game audio is attempted with microphone on Android 10+ and remains subject to each game's capture policy.
 
@@ -45,7 +45,7 @@
 - Microphone-off on Android 10+ still requires Android's RECORD_AUDIO permission for AudioPlaybackCapture of compatible game audio, but the physical microphone source is not started.
 - The compositor has not yet been validated on the physical Galaxy S21 FE or with an end-to-end Restream/TikTok live.
 - Web/chat content is snapshotted periodically; DRM, secure video surfaces and some hardware-rendered content may not be available through View.draw.
-- The new privacy slate and audio mute path compile but still need physical S21 FE verification, including notification action behavior while a game is foregrounded.
+- The new compositor capture throttling/allocation caches and privacy behavior need physical S21 FE verification, including notification action behavior while a game is foregrounded. Confirm compatible game/music audio continues while the microphone is blocked.
 - Camera, local recording, chat provider authentication and audio meters are not implemented.
 - Radio mode is documented as a future separate audio pipeline; local playlist playback, mixing and now-playing artwork are not implemented in 0.7.0.
 - No physical S21 FE end-to-end Restream/TikTok test has been performed by this development run.
@@ -58,16 +58,26 @@
 
 GitHub Actions is the build gate. Push builds require the persistent signing secrets and resolve RootEncoder 2.8.2 from JitPack. PR builds use a temporary CI key and are not installable updates. Install and test on the Galaxy S21 FE before treating RTMP, privacy-artwork and capture behavior as device-validated.
 
+## 0.9.0 performance work
+
+- ImageReader callbacks continue acquiring the latest image to drain stale buffers, but pixel copying is throttled to the 30 FPS output cadence.
+- ImageReader now retains two full-resolution buffers. Incomplete row copies are discarded instead of mixing new and stale pixels.
+- A reusable ByteBuffer replaces per-frame wrapper allocation.
+- Visible layers and destination rectangles are precomputed per session. Static image geometry and text StaticLayouts are cached before the render loop.
+- Paint objects used by the privacy slate and capture placeholder are reused.
+- RTMP diagnostics also show the number of queued packets.
+- No arbitrary reduction to resolution/FPS or unmeasured bitrate tuning was applied; preserve 720p30 and gather live queue/drop metrics before changing the network profile.
+
 ## Next steps
 
-1. Confirm CI build and inspect the generated APK, then install over 0.6.0 without uninstalling.
+1. Confirm CI build and inspect the generated APK, then install over 0.8.0 without uninstalling.
 2. Test RTMP with Restream credentials, then verify TikTok receives only the scene layers and not the editor or Android system UI.
 3. Test capture centering and confirm the source remains horizontal 16:9 inside the 9:16 canvas.
 4. Test full-bleed background image cropping and normal image-overlay resizing on device.
 5. Test WebView and chat zoom at 50%, 100% and 300% in preview and on a private Restream test.
-6. Verify the safe slate from the in-app button and from the foreground notification while the game is in front; confirm audio is muted and restored.
+6. Verify the safe slate from the in-app button and from the foreground notification while the game is in front; confirm the physical microphone is blocked, compatible internal audio continues on Android 10+, and the saved microphone preference is restored when leaving the slate.
 7. Confirm the RTMP session remains connected during privacy toggles and that no scene layer is exposed while the slate is active.
 8. Confirm the custom privacy image persists after closing/reopening the app and survives a live session restart.
-9. Verify the 0.7.0 APK updates over 0.6.0 in place with the fixed signing certificate.
+9. Verify the 0.9.0 APK updates over 0.8.0 in place with the fixed signing certificate.
 10. Implement radio mode as a separate local-playlist and audio-mixing pipeline with now-playing artwork.
 11. Add camera, local recording, audio meters and chat provider authentication.
