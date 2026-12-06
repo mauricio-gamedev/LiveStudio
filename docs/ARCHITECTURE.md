@@ -17,7 +17,7 @@ LiveStreamService obtains MediaProjection once per session and shares it with Au
 
 Web/chat snapshots are rendered at the same pixel viewport dimensions as the corresponding editor preview layer before being scaled into the 720 × 1280 output. This keeps responsive CSS layout and stored content zoom consistent across both renderers.
 
-The privacy control is available in the app's stream panel and as an action in the foreground notification. It replaces the complete outgoing frame with either a user-selected image (FIT_CENTER, no crop, aspect ratio preserved) or the built-in safe slate, and swaps the active audio source for NoAudioSource. The image URI is stored locally with a persistable document-provider grant and can be updated during an active session. Restoring the scene creates a fresh audio source matching the saved microphone preference; the RTMP session is not restarted.
+The privacy control is available in the app's stream panel and as an action in the foreground notification. It replaces the complete outgoing frame with either a user-selected image (FIT_CENTER, no crop, aspect ratio preserved) or the built-in safe slate. On Android 10+, the active audio source changes from microphone-plus-playback to internal-playback-only, so the physical microphone is blocked while compatible game/media audio continues. Before Android 10, the privacy slate sends no audio because internal playback capture is unavailable. The image URI is stored locally with a persistable document-provider grant and can be updated during an active session. Restoring the scene creates a fresh audio source matching the saved microphone preference; the RTMP session is not restarted.
 
 ## Stream stability and microphone controls (0.7.0)
 
@@ -29,7 +29,13 @@ The microphone preference is saved locally and applied at session creation. Disa
 
 The scene renderer schedules each frame against an absolute 30 FPS timeline. It does not add another 33 ms wait after the work of rendering a frame; missed frame deadlines are counted and the next deadline is advanced rather than allowing cadence drift. Web/chat snapshots are refreshed at 400 ms intervals to reduce main-thread drawing pressure.
 
-While streaming, the app reports outgoing bitrate, RTMP sender queue size expressed as an estimated queued duration, queue congestion percentage, RootEncoder's insufficient/sufficient throughput classification, RTMP dropped frames, compositor FPS, last render duration and missed render deadlines. These are sender-side diagnostics. They do not expose or change the receiver's playback buffer. RootEncoder's setDelay option is intentionally not used: it adds a cache/delay before sending and therefore increases stream latency rather than enlarging the viewer's playback buffer.
+While streaming, the app reports outgoing bitrate, RTMP sender queue size expressed as an estimated queued duration, queued packet count, queue congestion percentage, RootEncoder's insufficient/sufficient throughput classification, RTMP dropped frames, compositor FPS, last render duration and missed render deadlines. These are sender-side diagnostics. They do not expose or change the receiver's playback buffer. RootEncoder's setDelay option is intentionally not used: it adds a cache/delay before sending and therefore increases stream latency rather than enlarging the viewer's playback buffer.
+
+## Compositor allocation and capture pacing (0.9.0)
+
+The virtual display may produce frames faster than the RTMP output cadence. The compositor continues calling acquireLatestImage to drain stale ImageReader buffers, but only copies pixel data at the 30 FPS output cadence. ImageReader retains two buffers, and the reusable RGBA ByteBuffer avoids allocating a wrapper for every capture frame. A frame is only published when every row was copied successfully.
+
+The visible layer list and its destination rectangles are computed once per session. Static image source/destination rectangles and text StaticLayouts are cached before the first output frame. Paint objects used by the safe slate and capture placeholder are reused. This moves repeated geometry/layout work out of the real-time render loop and reduces allocation/GC pressure without changing the 720 × 1280 / 30 FPS output.
 
 ## Explicit remaining gap
 
