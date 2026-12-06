@@ -168,18 +168,22 @@ class LiveStreamService : Service(), ConnectChecker {
         if (!publisher.isStreaming) return
 
         if (!privacyScreenEnabled) {
-            // Hide the outgoing picture first, then replace all captured audio with silence.
+            // Hide the outgoing picture first. On Android 10+, replace the mixed
+            // microphone/game source with internal playback only, so game/music audio
+            // continues while the physical microphone is no longer captured.
             privacyScreenEnabled = true
             compositor.setPrivacyScreenEnabled(true)
-            val audioMuted = runCatching {
-                publisher.changeAudioSource(NoAudioSource())
+            val audioSourceChanged = runCatching {
+                publisher.changeAudioSource(createPrivacyAudioSource(projection))
             }.isSuccess
             publishStatus(
                 STATUS_STREAMING,
-                if (audioMuted) {
-                    "Tela segura ativa • conteúdo oculto e áudio silenciado."
+                if (audioSourceChanged && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    "Tela segura ativa • microfone silenciado; áudio interno mantido."
+                } else if (audioSourceChanged) {
+                    "Tela segura ativa • microfone silenciado; áudio interno indisponível nesta versão do Android."
                 } else {
-                    "Tela segura visual ativa, mas não foi possível silenciar o áudio. Pare a live se precisar de privacidade total."
+                    "Tela segura visual ativa, mas não foi possível bloquear o microfone. Pare a live se precisar de privacidade."
                 }
             )
         } else {
@@ -195,7 +199,17 @@ class LiveStreamService : Service(), ConnectChecker {
             }
             privacyScreenEnabled = false
             compositor.setPrivacyScreenEnabled(false)
-            publishStatus(STATUS_STREAMING, "Cena restaurada • transmissão retomada.")
+            publishStatus(STATUS_STREAMING, "Cena restaurada • áudio conforme a configuração do microfone.")
+        }
+    }
+
+    private fun createPrivacyAudioSource(projection: MediaProjection): AudioSource {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            InternalPlaybackAudioSource(projection)
+        } else {
+            // Before Android 10 there is no supported internal-playback capture path.
+            // Keep privacy deterministic by sending no audio rather than reopening the mic.
+            NoAudioSource()
         }
     }
 
@@ -352,6 +366,7 @@ class LiveStreamService : Service(), ConnectChecker {
         }
         getSharedPreferences(DIAGNOSTICS_PREFERENCES, MODE_PRIVATE).edit()
             .putLong(KEY_DIAG_SEND_BITRATE_BPS, measuredBitrate)
+            .putInt(KEY_DIAG_QUEUE_ITEMS, sender.getItemsInCache())
             .putLong(KEY_DIAG_QUEUE_BYTES, report.queueBytesOut)
             .putLong(KEY_DIAG_QUEUE_DELAY_MS, queuedDelayMs)
             .putFloat(KEY_DIAG_QUEUE_PERCENT, report.queueCongestionPercent)
@@ -415,6 +430,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val STATUS_PREFERENCES = "live_studio_stream_status"
         const val DIAGNOSTICS_PREFERENCES = "live_studio_stream_diagnostics"
         const val KEY_DIAG_SEND_BITRATE_BPS = "send_bitrate_bps"
+        const val KEY_DIAG_QUEUE_ITEMS = "queue_items"
         const val KEY_DIAG_QUEUE_BYTES = "queue_bytes"
         const val KEY_DIAG_QUEUE_DELAY_MS = "queue_delay_ms"
         const val KEY_DIAG_QUEUE_PERCENT = "queue_percent"
