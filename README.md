@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.5.0
+## Estado atual — 0.6.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -21,6 +21,8 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Compositor independente em 720 × 1280: a captura do jogo aparece somente dentro da camada CAPTURE 16:9; fundo, imagens, texto, QR e snapshots Web/chat seguem a ordem das camadas. A interface do Live Studio não é usada como fonte do encoder.
 - Web/chat usam a mesma dimensão de viewport em pixels da prévia do editor antes de serem reduzidos para o canvas final, mantendo o zoom e o layout CSS mais próximos entre editor e transmissão.
 - Modo Tela Segura acionável pelo editor ou pela notificação persistente: substitui todas as camadas por uma tela neutra e troca a fonte de áudio por NoAudioSource enquanto estiver ativo. A transmissão RTMP continua conectada.
+- A Tela Segura aceita uma imagem escolhida pelo usuário, armazena a referência local e a exibe preservando a proporção completa do arquivo, sem cortes. A imagem pode ser trocada ou removida durante a live.
+- A prévia 0.6.0 usa uma chave de assinatura persistente configurada por GitHub Actions secrets, para permitir futuras atualizações por cima sem desinstalação.
 - Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
 
 ## Limites importantes desta versão
@@ -39,9 +41,9 @@ Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlayb
 
 ## Build
 
-O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.privacy` e o nome "Live Studio Preview • Privacidade". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais das prévias anteriores permanecem preservados nelas. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
+O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.fixed` e o nome "Live Studio Preview • Atualização". Ele pode ser instalado ao lado da versão 0.5.0 sem desinstalá-la; as futuras versões deste canal mantêm o mesmo identificador e a mesma assinatura. Como o Android isola os dados por aplicativo, a instalação nova começa com um espaço de cenas e configurações próprio. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
 
-O workflow .github/workflows/bootstrap-source.yml compila :app:assembleDebug e publica o APK como artefato do GitHub Actions.
+O workflow .github/workflows/bootstrap-source.yml assina os builds de push com uma chave PKCS#12 persistente. Configure uma vez os segredos `LIVE_STUDIO_KEYSTORE_BASE64`, `LIVE_STUDIO_KEYSTORE_PASSWORD` e `LIVE_STUDIO_KEY_ALIAS` conforme `docs/ANDROID_SIGNING.md`. Builds de pull request não recebem a chave privada e não devem ser usados como atualização instalável.
 
 - minSdk: 26
 - compileSdk: 36
