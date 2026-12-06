@@ -377,7 +377,7 @@ class MainActivity : Activity() {
             val stackLabel = when {
                 displayIndex == 0 -> "FRENTE"
                 displayIndex == scene.layers.lastIndex -> "FUNDO"
-                else -> "CAMADA \${displayIndex + 1}"
+                else -> "CAMADA " + (displayIndex + 1)
             }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -442,7 +442,7 @@ class MainActivity : Activity() {
             )
             zoomRow.addView(miniButton("−") { adjustSelectedContentZoom(-0.1f) }, margins(end = 5))
             zoomRow.addView(
-                label("\${(selected.contentZoom * 100f).toInt()}%", 12, textPrimary, bold = true),
+                label((selected.contentZoom * 100f).toInt().toString() + "%", 12, textPrimary, bold = true),
                 LinearLayout.LayoutParams(dp(52), dp(38))
             )
             zoomRow.addView(miniButton("+") { adjustSelectedContentZoom(0.1f) }, margins(end = 5))
