@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - feature/scene-editor-foundation
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -22,6 +25,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ ! -f .bootstrap/part1.b64 ]]; then
+            echo "Starter archive already expanded; skipping bootstrap."
+            exit 0
+          fi
           mkdir -p /tmp/live-studio
           # Reassemble the six original base64 ranges from the staged chunks.
           # part3 contains ranges 6002-15000 (missing the first base64 char '4').
