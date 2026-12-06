@@ -442,7 +442,9 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
         }
 
         fun hitResizeHandle(x: Float, y: Float): Boolean {
-            if (!selected || locked) return false
+            // The corner is a resize target even before this layer is selected;
+            // this lets the first touch select and resize in the same gesture.
+            if (locked) return false
             val hitSize = 68f * density
             return x >= width - hitSize && y >= height - hitSize
         }
