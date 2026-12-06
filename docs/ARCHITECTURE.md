@@ -11,13 +11,19 @@ Scene dimensions are normalized to the canvas. A portrait TikTok canvas is 9:16;
 
 ## Current capture and transport path
 
-MainActivity requests microphone permission and MediaProjection consent, then starts LiveStreamService with the one-time result token and the measured pixel dimensions of the editor canvas.
+MainActivity stores the pre-live microphone choice, requests the audio permission required by the selected audio path and MediaProjection consent, then starts LiveStreamService with the one-time result token, microphone choice and measured editor-canvas dimensions.
 
-LiveStreamService obtains MediaProjection once per session and shares it with AudioPlaybackCapture plus one landscape capture VirtualDisplay. SceneCompositor receives those frames through ImageReader and draws them only inside the selected CAPTURE layer. The completed scene is rendered into RootEncoder's NoVideoSource SurfaceTexture; the editor Activity is not used as an encoder source.
+LiveStreamService obtains MediaProjection once per session and shares it with AudioPlaybackCapture plus one landscape capture VirtualDisplay. On Android 10+, microphone-on uses MixAudioSource; microphone-off uses a dedicated internal-playback-only AudioSource that does not open the physical microphone. On earlier Android versions, microphone-off uses NoAudioSource. SceneCompositor receives those frames through ImageReader and draws them only inside the selected CAPTURE layer. The completed scene is rendered into RootEncoder's NoVideoSource SurfaceTexture; the editor Activity is not used as an encoder source.
 
 Web/chat snapshots are rendered at the same pixel viewport dimensions as the corresponding editor preview layer before being scaled into the 720 × 1280 output. This keeps responsive CSS layout and stored content zoom consistent across both renderers.
 
 The privacy control is available in the app's stream panel and as an action in the foreground notification. It replaces the complete outgoing frame with either a user-selected image (FIT_CENTER, no crop, aspect ratio preserved) or the built-in safe slate, and swaps the active audio source for NoAudioSource. The image URI is stored locally with a persistable document-provider grant and can be updated during an active session. Restoring the scene creates a fresh microphone/mixed source; the RTMP session is not restarted.
+
+## Stream stability and microphone controls (0.7.0)
+
+The RTMP publisher uses RootEncoder 2.8.2. The default video target is 2.8 Mb/s at 720 × 1280 / 30 FPS, with a 1.0 Mb/s floor. QueueAwareBitrateAdapter consumes per-second send-queue statistics and adjusts the encoder bitrate only when outbound congestion is detected. Its bitrate budget includes audio; the audio rate is subtracted before applying each target to the video encoder. Capacity probes are spaced 30 minutes apart to limit repeated bitrate changes on Samsung encoders. A viewer showing a loading indicator while the RTMP session remains connected is a playback-buffer symptom, not proof of an RTMP disconnect; adaptive sending is intended to reduce congestion, but end-to-end testing on the viewer device remains necessary.
+
+The microphone preference is saved locally and applied at session creation. Disabling it on Android 10+ selects an internal-playback-only audio source, preserving compatible game audio without starting the physical microphone capture. Restoring the privacy slate uses the same selected audio path, so voice remains excluded while the microphone preference is off.
 
 ## Explicit remaining gap
 

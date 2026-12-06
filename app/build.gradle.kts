@@ -19,8 +19,8 @@ android {
         applicationId = "io.github.mauriciogamedev.livestudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
     }
 
     signingConfigs {
@@ -57,5 +57,5 @@ android {
 
 dependencies {
     implementation("com.google.zxing:core:3.5.4")
-    implementation("com.github.pedroSG94.RootEncoder:library:2.8.1")
+    implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
 }

@@ -26,6 +26,7 @@ import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import io.github.mauriciogamedev.livestudio.data.LayerKind
@@ -37,6 +38,7 @@ import io.github.mauriciogamedev.livestudio.data.StudioDocument
 import io.github.mauriciogamedev.livestudio.editor.ScenePreviewView
 import io.github.mauriciogamedev.livestudio.stream.LiveStreamService
 import io.github.mauriciogamedev.livestudio.stream.PrivacyScreenImageStore
+import io.github.mauriciogamedev.livestudio.stream.StreamAudioSettingsStore
 import io.github.mauriciogamedev.livestudio.stream.StreamConfig
 import io.github.mauriciogamedev.livestudio.stream.StreamCredentialStore
 
@@ -56,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var privacyImageStatusText: TextView
     private lateinit var privacyImagePreview: ImageView
     private var privacyImagePreviewBitmap: Bitmap? = null
+    private lateinit var microphoneSwitch: Switch
     private var streamReceiverRegistered = false
 
     private val streamStatusReceiver = object : BroadcastReceiver() {
@@ -178,7 +181,7 @@ class MainActivity : Activity() {
         brand.addView(label("LIVE STUDIO", 20, textPrimary, bold = true))
         brand.addView(label("ESTÚDIO DE TRANSMISSÃO MOBILE", 9, textSecondary, bold = true), margins(top = 2))
         row.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chip("VERSÃO 0.6", null, highlighted = true))
+        row.addView(chip("VERSÃO 0.7", null, highlighted = true))
         return row
     }
 
@@ -388,6 +391,7 @@ class MainActivity : Activity() {
                     putExtra(LiveStreamService.EXTRA_SCENE_JSON, pendingStreamSceneJson)
                     putExtra(LiveStreamService.EXTRA_CANVAS_WIDTH, pendingStreamCanvasWidthPx)
                     putExtra(LiveStreamService.EXTRA_CANVAS_HEIGHT, pendingStreamCanvasHeightPx)
+                    putExtra(LiveStreamService.EXTRA_MICROPHONE_ENABLED, StreamAudioSettingsStore(this@MainActivity).isMicrophoneEnabled())
                 }
                 pendingStreamSceneJson = null
                 pendingStreamCanvasWidthPx = 0
@@ -777,6 +781,39 @@ class MainActivity : Activity() {
         }
         buttons.addView(streamActionButton, LinearLayout.LayoutParams(0, dp(44), 1f))
         box.addView(buttons, margins(top = 12))
+
+        val audioSettings = StreamAudioSettingsStore(this)
+        val microphoneRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        microphoneRow.addView(
+            label("MICROFONE DA LIVE", 10, textSecondary, bold = true),
+            LinearLayout.LayoutParams(0, dp(44), 1f)
+        )
+        microphoneSwitch = Switch(this).apply {
+            text = "Incluir minha voz"
+            textSize = 12f
+            setTextColor(textPrimary)
+            isChecked = audioSettings.isMicrophoneEnabled()
+            setOnCheckedChangeListener { _, enabled ->
+                audioSettings.setMicrophoneEnabled(enabled)
+                toast(
+                    if (enabled) "Microfone ativado para a próxima live."
+                    else "Sua voz ficará silenciada; o áudio interno compatível do jogo será mantido."
+                )
+            }
+        }
+        microphoneRow.addView(microphoneSwitch)
+        box.addView(microphoneRow, margins(top = 8))
+        box.addView(
+            label(
+                "Desativado: a Live Studio não inicia a captura física do microfone. No Android 10+, o áudio interno compatível do jogo continua sendo transmitido.",
+                10,
+                textSecondary
+            ),
+            margins(top = 2, bottom = 4)
+        )
         privacyScreenButton = miniButton("ATIVAR TELA SEGURA") { onPrivacyScreenAction() }.apply {
             setTextColor(Color.WHITE)
             background = rounded(Color.rgb(73, 48, 59), 10)
@@ -918,7 +955,12 @@ class MainActivity : Activity() {
             return
         }
         val missingPermissions = mutableListOf<String>()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        val needsRecordAudioPermission = StreamAudioSettingsStore(this).isMicrophoneEnabled() ||
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        if (
+            needsRecordAudioPermission &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
             missingPermissions.add(Manifest.permission.RECORD_AUDIO)
         }
         if (
@@ -957,11 +999,14 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO_PERMISSION) {
-            val audioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val needsRecordAudioPermission = StreamAudioSettingsStore(this).isMicrophoneEnabled() ||
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            val audioGranted = !needsRecordAudioPermission ||
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             val notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!audioGranted) {
-                toast("O microfone é necessário para combinar sua voz com a transmissão.")
+                toast("A permissão de áudio do Android é necessária para capturar o áudio interno do jogo ou usar o microfone. Sua voz continua desativada quando a opção está desligada.")
             } else {
                 if (!notificationsGranted) {
                     toast("Notificações recusadas. A tela segura continuará disponível pelo painel do Live Studio.")
@@ -993,6 +1038,14 @@ class MainActivity : Activity() {
         streamActionButton.text = if (active) "PARAR LIVE" else "INICIAR LIVE"
         streamActionButton.setTextColor(if (active) Color.WHITE else Color.rgb(11, 33, 29))
         streamActionButton.background = rounded(if (active) Color.rgb(184, 75, 82) else accent, 10)
+        if (::microphoneSwitch.isInitialized) {
+            val microphoneEnabled = StreamAudioSettingsStore(this).isMicrophoneEnabled()
+            if (microphoneSwitch.isChecked != microphoneEnabled) {
+                microphoneSwitch.isChecked = microphoneEnabled
+            }
+            microphoneSwitch.isEnabled = !active
+            microphoneSwitch.alpha = if (active) 0.55f else 1f
+        }
         if (::privacyScreenButton.isInitialized) {
             val privacyEnabled = preferences.getBoolean(LiveStreamService.KEY_PRIVACY_SCREEN, false)
             val canTogglePrivacy = state == LiveStreamService.STATUS_STREAMING

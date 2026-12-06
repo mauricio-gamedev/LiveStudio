@@ -8,8 +8,11 @@ data class StreamConfig(
     val width: Int = 720,
     val height: Int = 1280,
     val framesPerSecond: Int = 30,
-    val videoBitrateBps: Int = 3_500_000,
-    val audioBitrateBps: Int = 128_000
+    val keyFrameIntervalSeconds: Int = 2,
+    val videoBitrateBps: Int = 2_800_000,
+    val minimumVideoBitrateBps: Int = 1_000_000,
+    val audioBitrateBps: Int = 128_000,
+    val bitrateProbeIntervalSeconds: Int = 1_800
 ) {
     fun buildEndpoint(): String {
         val server = serverUrl.trim().trimEnd('/')

@@ -14,12 +14,15 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import com.pedro.common.ConnectChecker
+import com.pedro.common.StreamingStatsReport
+import com.pedro.encoder.input.sources.audio.AudioSource
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.audio.NoAudioSource
 import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import io.github.mauriciogamedev.livestudio.data.SceneSnapshotCodec
 import com.pedro.library.generic.GenericStream
+import com.pedro.library.util.QueueAwareBitrateAdapter
 
 /**
  * Owns one user-consented screen-capture session and the RTMP publisher.
@@ -31,6 +34,8 @@ class LiveStreamService : Service(), ConnectChecker {
     private var projectionCallback: MediaProjection.Callback? = null
     private var sceneCompositor: SceneCompositor? = null
     private var privacyScreenEnabled = false
+    private var microphoneEnabled = true
+    private var bitrateAdapter: QueueAwareBitrateAdapter? = null
     private var finished = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -51,6 +56,8 @@ class LiveStreamService : Service(), ConnectChecker {
         if (stream != null) return
         finished = false
         privacyScreenEnabled = false
+        microphoneEnabled = intent.getBooleanExtra(EXTRA_MICROPHONE_ENABLED, true)
+        bitrateAdapter = null
         try {
             startForegroundForCapture()
             val credentials = StreamCredentialStore(this).load()
@@ -78,11 +85,7 @@ class LiveStreamService : Service(), ConnectChecker {
             projectionCallback = callback
             projection.registerCallback(callback, mainHandler)
 
-            val audioSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MixAudioSource(projection)
-            } else {
-                MicrophoneSource()
-            }
+            val audioSource = createAudioSource(projection)
             val publisher = GenericStream(this, this, NoVideoSource(), audioSource)
             // Keep the instance owned by the service before preparation so every
             // failure path releases codecs, sources and GL resources.
@@ -95,6 +98,7 @@ class LiveStreamService : Service(), ConnectChecker {
                 config.height,
                 config.videoBitrateBps,
                 config.framesPerSecond,
+                iFrameInterval = config.keyFrameIntervalSeconds,
                 rotation = 0
             )
             if (!videoReady) throw IllegalStateException("O codificador de vídeo não aceitou 720p vertical.")
@@ -107,6 +111,19 @@ class LiveStreamService : Service(), ConnectChecker {
                 noiseSuppressor = true
             )
             if (!audioReady) throw IllegalStateException("Não foi possível preparar a captura de áudio.")
+
+            bitrateAdapter = QueueAwareBitrateAdapter(
+                config.videoBitrateBps + config.audioBitrateBps,
+                config.minimumVideoBitrateBps + config.audioBitrateBps,
+                config.bitrateProbeIntervalSeconds,
+                QueueAwareBitrateAdapter.Listener { totalBitrate ->
+                    val videoBitrate = (totalBitrate - config.audioBitrateBps)
+                        .coerceIn(config.minimumVideoBitrateBps, config.videoBitrateBps)
+                    if (!finished && publisher.isStreaming) {
+                        runCatching { publisher.setVideoBitrateOnFly(videoBitrate) }
+                    }
+                }
+            )
 
             // The scene is already portrait at the encoder input. Prevent RootEncoder's
             // camera-oriented default transform from rotating this software-rendered frame.
@@ -166,11 +183,7 @@ class LiveStreamService : Service(), ConnectChecker {
             )
         } else {
             val audioRestored = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    publisher.changeAudioSource(MixAudioSource(projection))
-                } else {
-                    publisher.changeAudioSource(MicrophoneSource())
-                }
+                publisher.changeAudioSource(createAudioSource(projection))
             }.isSuccess
             if (!audioRestored) {
                 publishStatus(
@@ -182,6 +195,18 @@ class LiveStreamService : Service(), ConnectChecker {
             privacyScreenEnabled = false
             compositor.setPrivacyScreenEnabled(false)
             publishStatus(STATUS_STREAMING, "Cena restaurada • transmissão retomada.")
+        }
+    }
+
+    private fun createAudioSource(projection: MediaProjection): AudioSource {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (microphoneEnabled) {
+                MixAudioSource(projection)
+            } else {
+                InternalPlaybackAudioSource(projection)
+            }
+        } else {
+            if (microphoneEnabled) MicrophoneSource() else NoAudioSource()
         }
     }
 
@@ -254,6 +279,7 @@ class LiveStreamService : Service(), ConnectChecker {
         sceneCompositor?.release()
         sceneCompositor = null
 
+        bitrateAdapter = null
         val publisher = stream
         stream = null
         runCatching {
@@ -310,6 +336,12 @@ class LiveStreamService : Service(), ConnectChecker {
         }
     }
 
+    override fun onStreamingStats(report: StreamingStatsReport?) {
+        if (!finished && report != null) {
+            bitrateAdapter?.onStreamingStats(report)
+        }
+    }
+
     override fun onConnectionFailed(reason: String) {
         mainHandler.post {
             finishSession(STATUS_ERROR, "Falha na conexão. Confira servidor, chave e rede.", stopProjection = true)
@@ -351,6 +383,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val EXTRA_CANVAS_WIDTH = "editor_canvas_width_px"
         const val EXTRA_CANVAS_HEIGHT = "editor_canvas_height_px"
         const val EXTRA_PRIVACY_IMAGE_URI = "privacy_image_uri"
+        const val EXTRA_MICROPHONE_ENABLED = "microphone_enabled"
         const val EXTRA_STATUS = "status"
         const val EXTRA_MESSAGE = "message"
 
