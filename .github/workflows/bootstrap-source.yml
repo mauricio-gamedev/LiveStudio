@@ -69,12 +69,38 @@ jobs:
         with:
           gradle-version: "9.5.0"
 
+      - name: Prepare persistent preview signing key
+        if: github.event_name == 'push'
+        env:
+          LIVE_STUDIO_KEYSTORE_BASE64: ${{ secrets.LIVE_STUDIO_KEYSTORE_BASE64 }}
+          LIVE_STUDIO_KEYSTORE_PASSWORD: ${{ secrets.LIVE_STUDIO_KEYSTORE_PASSWORD }}
+          LIVE_STUDIO_KEY_ALIAS: ${{ secrets.LIVE_STUDIO_KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${LIVE_STUDIO_KEYSTORE_BASE64:?Add LIVE_STUDIO_KEYSTORE_BASE64 in repository Actions secrets.}"
+          : "${LIVE_STUDIO_KEYSTORE_PASSWORD:?Add LIVE_STUDIO_KEYSTORE_PASSWORD in repository Actions secrets.}"
+          : "${LIVE_STUDIO_KEY_ALIAS:?Add LIVE_STUDIO_KEY_ALIAS in repository Actions secrets.}"
+          key_path="$RUNNER_TEMP/live-studio-preview-signing.p12"
+          printf '%s' "$LIVE_STUDIO_KEYSTORE_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+          if ! keytool -list -keystore "$key_path" -storetype PKCS12 -storepass "$LIVE_STUDIO_KEYSTORE_PASSWORD" -alias "$LIVE_STUDIO_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::The persistent Live Studio signing key could not be opened. Check the Actions secrets."
+            exit 1
+          fi
+          {
+            echo "LIVE_STUDIO_KEYSTORE_PATH=$key_path"
+            echo "LIVE_STUDIO_KEYSTORE_PASSWORD=$LIVE_STUDIO_KEYSTORE_PASSWORD"
+            echo "LIVE_STUDIO_KEY_ALIAS=$LIVE_STUDIO_KEY_ALIAS"
+            echo "LIVE_STUDIO_KEY_PASSWORD=$LIVE_STUDIO_KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: LiveStudio-bootstrap-debug
+          name: LiveStudio-0.6.0-preview
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
