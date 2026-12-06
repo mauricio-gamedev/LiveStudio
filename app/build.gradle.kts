@@ -28,4 +28,5 @@ android {
 
 dependencies {
     implementation("com.google.zxing:core:3.5.4")
+    implementation("com.github.pedroSG94.RootEncoder:library:2.8.1")
 }

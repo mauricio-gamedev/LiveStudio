@@ -26,8 +26,7 @@ class SceneRepository(context: Context) {
                     val kind = runCatching {
                         LayerKind.valueOf(layerJson.optString("kind"))
                     }.getOrDefault(LayerKind.TEXT)
-                    scene.layers.add(
-                        SceneLayer(
+                    val layer = SceneLayer(
                             id = layerJson.optString("id"),
                             name = layerJson.optString("name", kind.label),
                             kind = kind,
@@ -39,7 +38,15 @@ class SceneRepository(context: Context) {
                             visible = layerJson.optBoolean("visible", true),
                             locked = layerJson.optBoolean("locked", false)
                         )
-                    )
+                    if (
+                        layer.kind == LayerKind.CAPTURE &&
+                        kotlin.math.abs(layer.width - 0.62f) < 0.01f &&
+                        kotlin.math.abs(layer.height - 0.34f) < 0.01f
+                    ) {
+                        layer.width = 0.90f
+                        layer.height = if (scene.portrait) 0.285f else 0.506f
+                    }
+                    scene.layers.add(layer)
                 }
                 scenes.add(scene)
             }
@@ -51,6 +58,7 @@ class SceneRepository(context: Context) {
 
     fun save(document: StudioDocument) {
         val root = JSONObject()
+        root.put("documentVersion", 2)
         root.put("selectedSceneId", document.selectedSceneId)
         val sceneArray = JSONArray()
         document.scenes.forEach { scene ->

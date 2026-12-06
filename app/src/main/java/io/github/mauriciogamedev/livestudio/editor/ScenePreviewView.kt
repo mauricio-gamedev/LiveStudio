@@ -2,13 +2,14 @@ package io.github.mauriciogamedev.livestudio.editor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -22,14 +23,22 @@ import com.google.zxing.qrcode.QRCodeWriter
 import io.github.mauriciogamedev.livestudio.data.LayerKind
 import io.github.mauriciogamedev.livestudio.data.Scene
 import io.github.mauriciogamedev.livestudio.data.SceneLayer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
+/**
+ * Preview canvas for one scene. The overlay above each source owns editor
+ * gestures so a WebView cannot consume drag and resize events.
+ */
 class ScenePreviewView(context: Context) : FrameLayout(context) {
     var onLayerSelected: ((String) -> Unit)? = null
     var onLayerChanged: (() -> Unit)? = null
 
     private var scene: Scene? = null
     private var selectedLayerId: String? = null
+    private val layerContainers = linkedMapOf<String, LayerContainer>()
 
     init {
         setBackgroundColor(Color.rgb(16, 22, 32))
@@ -45,43 +54,94 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
 
     fun setSelectedLayer(selectedId: String?) {
         selectedLayerId = selectedId
-        for (index in 0 until childCount) {
-            val child = getChildAt(index)
-            child.foreground = selectionBackground(child.tag == selectedId)
+        layerContainers.forEach { (id, container) ->
+            container.interactionOverlay.setSelection(id == selectedId, container.isLocked)
         }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthSize = MeasureSpec.getSize(widthMeasureSpec)
+        val heightMode = MeasureSpec.getMode(heightMeasureSpec)
+        val heightSize = MeasureSpec.getSize(heightMeasureSpec)
+        var targetWidth = if (widthMode == MeasureSpec.UNSPECIFIED) resources.displayMetrics.widthPixels else widthSize
+        targetWidth = targetWidth.coerceAtLeast(1)
+        val heightPerWidth = if (scene?.portrait == true) 16f / 9f else 9f / 16f
+        var targetHeight = (targetWidth * heightPerWidth).roundToInt().coerceAtLeast(1)
+
+        if (heightMode == MeasureSpec.AT_MOST && heightSize > 0 && targetHeight > heightSize) {
+            targetHeight = heightSize
+            targetWidth = (targetHeight / heightPerWidth).roundToInt().coerceAtLeast(1)
+        } else if (heightMode == MeasureSpec.EXACTLY && heightSize > 0) {
+            targetHeight = heightSize
+            if (widthMode != MeasureSpec.EXACTLY) {
+                targetWidth = (targetHeight / heightPerWidth).roundToInt().coerceAtLeast(1)
+            }
+        }
+
+        setMeasuredDimension(targetWidth, targetHeight)
+        for (index in 0 until childCount) {
+            val container = getChildAt(index) as? LayerContainer ?: continue
+            val id = container.tag as? String ?: continue
+            val layer = scene?.layers?.firstOrNull { it.id == id } ?: continue
+            container.layoutParams = layoutParamsFor(layer, targetWidth, targetHeight)
+        }
+        measureChildren(
+            MeasureSpec.makeMeasureSpec(targetWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(targetHeight, MeasureSpec.EXACTLY)
+        )
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
-        for (index in 0 until childCount) {
-            val child = getChildAt(index)
-            val layerId = child.tag as? String ?: continue
-            val layer = scene?.layers?.firstOrNull { it.id == layerId } ?: continue
-            child.layoutParams = layoutParamsFor(layer)
+        layerContainers.forEach { (id, container) ->
+            val layer = scene?.layers?.firstOrNull { it.id == id } ?: return@forEach
+            container.translationX = 0f
+            container.translationY = 0f
+            container.scaleX = 1f
+            container.scaleY = 1f
+            container.layoutParams = layoutParamsFor(layer, w, h)
         }
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val portrait = scene?.portrait == true
-        val height = if (portrait) width * 16 / 9 else width * 9 / 16
-        val childWidth = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
-        val childHeight = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
-        measureChildren(childWidth, childHeight)
-        setMeasuredDimension(width, height)
-    }
-
     private fun renderLayers() {
+        layerContainers.values.forEach { container ->
+            (container.getChildAt(0) as? WebView)?.let { webView ->
+                runCatching {
+                    webView.stopLoading()
+                    webView.loadUrl("about:blank")
+                    webView.removeAllViews()
+                    webView.destroy()
+                }
+            }
+        }
         removeAllViews()
+        layerContainers.clear()
         val currentScene = scene ?: return
+
         currentScene.layers.filter { it.visible }.forEach { layer ->
-            val sourceView = createLayerView(layer)
-            sourceView.tag = layer.id
-            sourceView.isClickable = true
-            sourceView.foreground = selectionBackground(layer.id == selectedLayerId)
-            addView(sourceView, layoutParamsFor(layer))
-            attachGestures(sourceView, layer)
+            val container = LayerContainer(context).apply {
+                tag = layer.id
+                isLocked = layer.locked
+                isClickable = true
+            }
+            container.addView(
+                createLayerView(layer),
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+
+            val overlay = LayerInteractionOverlay(context)
+            container.interactionOverlay = overlay
+            overlay.setSelection(layer.id == selectedLayerId, layer.locked)
+            container.addView(
+                overlay,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+
+            layerContainers[layer.id] = container
+            attachGestures(container, overlay, layer)
+            addView(container, layoutParamsFor(layer, measuredWidth, measuredHeight))
         }
         invalidate()
     }
@@ -95,7 +155,7 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setShadowLayer(4f, 0f, 2f, Color.BLACK)
-                setPadding(10, 8, 10, 8)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             }
             LayerKind.WEB, LayerKind.CHAT -> WebView(context).apply {
                 setBackgroundColor(Color.TRANSPARENT)
@@ -115,91 +175,138 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
             LayerKind.QR -> ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setBackgroundColor(Color.WHITE)
-                val bitmap = createQrBitmap(layer.content)
-                if (bitmap != null) setImageBitmap(bitmap)
+                createQrBitmap(layer.content)?.let { setImageBitmap(it) }
             }
             LayerKind.CAPTURE -> TextView(context).apply {
-                text = "CAPTURA DE TELA\nFonte preparada para integração"
+                text = "CAPTURA DO DISPOSITIVO\n16:9 • IMAGEM HORIZONTAL"
                 textSize = 13f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 setBackgroundColor(Color.rgb(35, 49, 67))
-                setPadding(12, 12, 12, 12)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
             }
         }
     }
 
-    private fun layoutParamsFor(layer: SceneLayer): LayoutParams {
-        val previewWidth = measuredWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val previewHeight = measuredHeight.takeIf { it > 0 } ?: (previewWidth * if (scene?.portrait == true) 16f / 9f else 9f / 16f).roundToInt()
-        val width = (previewWidth * layer.width).roundToInt().coerceAtLeast(48)
-        val height = (previewHeight * layer.height).roundToInt().coerceAtLeast(36)
-        val left = (previewWidth * layer.centerX - width / 2f).roundToInt()
-        val top = (previewHeight * layer.centerY - height / 2f).roundToInt()
-        return LayoutParams(width, height).apply {
+    private fun layoutParamsFor(layer: SceneLayer, canvasWidth: Int, canvasHeight: Int): LayoutParams {
+        val safeWidth = canvasWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val safeHeight = canvasHeight.takeIf { it > 0 }
+            ?: (safeWidth * if (scene?.portrait == true) 16f / 9f else 9f / 16f).roundToInt()
+        val widthPx = (safeWidth * layer.width.coerceIn(0.08f, 0.98f)).roundToInt().coerceIn(1, safeWidth)
+        val heightPx = (safeHeight * layer.height.coerceIn(0.05f, 0.92f)).roundToInt().coerceIn(1, safeHeight)
+        val left = (safeWidth * layer.centerX - widthPx / 2f).roundToInt().coerceIn(0, safeWidth - widthPx)
+        val top = (safeHeight * layer.centerY - heightPx / 2f).roundToInt().coerceIn(0, safeHeight - heightPx)
+        return LayoutParams(widthPx, heightPx).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             leftMargin = left
             topMargin = top
         }
     }
 
-    private fun attachGestures(view: View, layer: SceneLayer) {
+    private fun attachGestures(container: LayerContainer, overlay: LayerInteractionOverlay, layer: SceneLayer) {
+        var mode = GestureMode.NONE
         var downRawX = 0f
         var downRawY = 0f
         var startCenterX = layer.centerX
         var startCenterY = layer.centerY
-        val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean = !layer.locked
+        var startWidth = layer.width
+        var startHeight = layer.height
+        var resizeScale = 1f
 
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                if (layer.locked) return false
-                // ScaleGestureDetector reports an incremental factor for each event.
-                layer.width = (layer.width * detector.scaleFactor).coerceIn(0.10f, 0.96f)
-                layer.height = (layer.height * detector.scaleFactor).coerceIn(0.08f, 0.90f)
-                updateLayerLayout(view, layer)
-                return true
-            }
-        })
-
-        view.setOnTouchListener { touched, event ->
-            scaleDetector.onTouchEvent(event)
+        overlay.setOnTouchListener { touched, event ->
+            val canvasWidth = this@ScenePreviewView.width.toFloat().coerceAtLeast(1f)
+            val canvasHeight = this@ScenePreviewView.height.toFloat().coerceAtLeast(1f)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
                     downRawY = event.rawY
                     startCenterX = layer.centerX
                     startCenterY = layer.centerY
+                    startWidth = layer.width
+                    startHeight = layer.height
+                    resizeScale = 1f
+                    mode = when {
+                        layer.locked -> GestureMode.NONE
+                        overlay.hitResizeHandle(event.x, event.y) -> GestureMode.RESIZE
+                        else -> GestureMode.MOVE
+                    }
                     onLayerSelected?.invoke(layer.id)
+                    this@ScenePreviewView.requestDisallowInterceptTouchEvent(true)
+                    touched.isPressed = true
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!layer.locked && !scaleDetector.isInProgress && width > 0 && height > 0) {
-                        layer.centerX = (startCenterX + (event.rawX - downRawX) / width).coerceIn(0.02f, 0.98f)
-                        layer.centerY = (startCenterY + (event.rawY - downRawY) / height).coerceIn(0.02f, 0.98f)
-                        updateLayerLayout(touched, layer)
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    when (mode) {
+                        GestureMode.MOVE -> {
+                            container.translationX = dx
+                            container.translationY = dy
+                        }
+                        GestureMode.RESIZE -> {
+                            val startWidthPx = startWidth * canvasWidth
+                            val startHeightPx = startHeight * canvasHeight
+                            if (startWidthPx > 0f && startHeightPx > 0f) {
+                                val scaleX = (startWidthPx + dx) / startWidthPx
+                                val scaleY = (startHeightPx + dy) / startHeightPx
+                                val useWidth = abs(dx) / startWidthPx >= abs(dy) / startHeightPx
+                                val requested = if (useWidth) scaleX else scaleY
+                                val minScale = max(0.08f / startWidth, 0.05f / startHeight)
+                                val maxScale = min(0.98f / startWidth, 0.92f / startHeight)
+                                resizeScale = requested.coerceIn(minScale, maxScale)
+                                container.scaleX = resizeScale
+                                container.scaleY = resizeScale
+                            }
+                        }
+                        GestureMode.NONE -> Unit
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    when (mode) {
+                        GestureMode.MOVE -> {
+                            layer.centerX = (startCenterX + dx / canvasWidth)
+                                .coerceIn(layer.width / 2f, 1f - layer.width / 2f)
+                            layer.centerY = (startCenterY + dy / canvasHeight)
+                                .coerceIn(layer.height / 2f, 1f - layer.height / 2f)
+                        }
+                        GestureMode.RESIZE -> {
+                            layer.width = (startWidth * resizeScale).coerceIn(0.08f, 0.98f)
+                            layer.height = (startHeight * resizeScale).coerceIn(0.05f, 0.92f)
+                            layer.centerX = layer.centerX.coerceIn(layer.width / 2f, 1f - layer.width / 2f)
+                            layer.centerY = layer.centerY.coerceIn(layer.height / 2f, 1f - layer.height / 2f)
+                        }
+                        GestureMode.NONE -> Unit
+                    }
+                    container.translationX = 0f
+                    container.translationY = 0f
+                    container.scaleX = 1f
+                    container.scaleY = 1f
+                    container.layoutParams = layoutParamsFor(layer, width, height)
+                    container.requestLayout()
+                    touched.isPressed = false
+                    this@ScenePreviewView.requestDisallowInterceptTouchEvent(false)
+                    mode = GestureMode.NONE
                     onLayerChanged?.invoke()
                     touched.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    container.translationX = 0f
+                    container.translationY = 0f
+                    container.scaleX = 1f
+                    container.scaleY = 1f
+                    touched.isPressed = false
+                    this@ScenePreviewView.requestDisallowInterceptTouchEvent(false)
+                    mode = GestureMode.NONE
                     true
                 }
                 else -> true
             }
         }
-    }
-
-    private fun updateLayerLayout(view: View, layer: SceneLayer) {
-        val params = layoutParamsFor(layer)
-        view.layoutParams = params
-        view.requestLayout()
-    }
-
-    private fun selectionBackground(selected: Boolean): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = 10f
-        setColor(Color.TRANSPARENT)
-        setStroke(if (selected) 3 else 1, if (selected) Color.rgb(112, 225, 181) else Color.argb(90, 255, 255, 255))
     }
 
     private fun createQrBitmap(value: String): Bitmap? {
@@ -218,5 +325,75 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
 
     private fun normalizeUrl(value: String): String =
         if (value.startsWith("https://", true) || value.startsWith("http://", true)) value
-        else "https://$value"
+        else "https://" + value
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    private enum class GestureMode { NONE, MOVE, RESIZE }
+
+    private class LayerContainer(context: Context) : FrameLayout(context) {
+        lateinit var interactionOverlay: LayerInteractionOverlay
+        var isLocked: Boolean = false
+    }
+
+    private class LayerInteractionOverlay(context: Context) : View(context) {
+        private val density = resources.displayMetrics.density
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val handleLinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var selected = false
+        private var locked = false
+
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        fun setSelection(selected: Boolean, locked: Boolean) {
+            this.selected = selected
+            this.locked = locked
+            invalidate()
+        }
+
+        fun hitResizeHandle(x: Float, y: Float): Boolean {
+            if (!selected || locked) return false
+            val hitSize = 52f * density
+            return x >= width - hitSize && y >= height - hitSize
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val stroke = if (selected) 2.5f * density else 1f * density
+            borderPaint.style = Paint.Style.STROKE
+            borderPaint.strokeWidth = stroke
+            borderPaint.color = if (selected) Color.rgb(112, 225, 181) else Color.argb(95, 255, 255, 255)
+            canvas.drawRoundRect(
+                RectF(stroke, stroke, width - stroke, height - stroke),
+                8f * density,
+                8f * density,
+                borderPaint
+            )
+            if (selected && !locked) {
+                val radius = 17f * density
+                val centerX = width - radius - 2f * density
+                val centerY = height - radius - 2f * density
+                handlePaint.style = Paint.Style.FILL
+                handlePaint.color = Color.rgb(112, 225, 181)
+                canvas.drawCircle(centerX, centerY, radius, handlePaint)
+                handleLinePaint.style = Paint.Style.STROKE
+                handleLinePaint.strokeWidth = 2f * density
+                handleLinePaint.strokeCap = Paint.Cap.ROUND
+                handleLinePaint.color = Color.rgb(10, 27, 25)
+                canvas.drawLine(centerX - 5f * density, centerY + 5f * density,
+                    centerX + 5f * density, centerY - 5f * density, handleLinePaint)
+                canvas.drawLine(centerX, centerY + 6f * density,
+                    centerX + 6f * density, centerY, handleLinePaint)
+            }
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
 }

@@ -1,0 +1,272 @@
+package io.github.mauriciogamedev.livestudio.stream
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import com.pedro.common.ConnectChecker
+import com.pedro.encoder.input.sources.audio.MicrophoneSource
+import com.pedro.encoder.input.sources.audio.MixAudioSource
+import com.pedro.encoder.input.sources.video.NoVideoSource
+import com.pedro.encoder.input.sources.video.ScreenSource
+import com.pedro.library.generic.GenericStream
+
+/**
+ * Owns one user-consented screen-capture session and the RTMP publisher.
+ * The stream key is never written to logs or broadcast messages.
+ */
+class LiveStreamService : Service(), ConnectChecker {
+    private var stream: GenericStream? = null
+    private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    private var finished = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> startSession(intent)
+            ACTION_STOP -> finishSession(STATUS_IDLE, "Transmissão parada.", stopProjection = true)
+            else -> stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startSession(intent: Intent) {
+        if (stream != null) return
+        finished = false
+        try {
+            startForegroundForCapture()
+            val credentials = StreamCredentialStore(this).load()
+                ?: throw IllegalStateException("Configure servidor RTMP e chave antes de iniciar.")
+            val config = StreamConfig(credentials.serverUrl, credentials.streamKey)
+            val endpoint = config.buildEndpoint()
+
+            val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+            val projectionData = getProjectionIntent(intent)
+                ?: throw IllegalStateException("A autorização de captura não foi recebida.")
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = manager.getMediaProjection(resultCode, projectionData)
+                ?: throw IllegalStateException("O Android não iniciou a captura de tela.")
+            mediaProjection = projection
+
+            val callback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post {
+                        finishSession(STATUS_IDLE, "A captura foi encerrada pelo Android.", stopProjection = false)
+                    }
+                }
+            }
+            projectionCallback = callback
+            projection.registerCallback(callback, mainHandler)
+
+            val audioSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MixAudioSource(projection)
+            } else {
+                MicrophoneSource()
+            }
+            val publisher = GenericStream(this, this, NoVideoSource(), audioSource)
+            publisher.getGlInterface().setForceRender(true, config.framesPerSecond)
+
+            val videoReady = publisher.prepareVideo(
+                config.width,
+                config.height,
+                config.videoBitrateBps,
+                config.framesPerSecond,
+                rotation = 0
+            )
+            if (!videoReady) throw IllegalStateException("O codificador de vídeo não aceitou 720p vertical.")
+
+            val audioReady = publisher.prepareAudio(
+                44_100,
+                true,
+                config.audioBitrateBps,
+                echoCanceler = true,
+                noiseSuppressor = true
+            )
+            if (!audioReady) throw IllegalStateException("Não foi possível preparar a captura de áudio.")
+
+            publisher.changeVideoSource(ScreenSource(applicationContext, projection))
+            stream = publisher
+            publishStatus(STATUS_CONNECTING, "Conectando ao servidor RTMP…")
+            publisher.startStream(endpoint)
+        } catch (error: Exception) {
+            finishSession(
+                STATUS_ERROR,
+                error.message?.takeIf { it.isNotBlank() } ?: "Não foi possível iniciar a transmissão.",
+                stopProjection = true
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getProjectionIntent(intent: Intent): Intent? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+        } else {
+            intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+        }
+    }
+
+    private fun startForegroundForCapture() {
+        createNotificationChannel()
+        val notification = buildNotification("Preparando captura de tela…")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Live Studio • transmissão", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun buildNotification(message: String): Notification {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.presence_video_online)
+                .setContentTitle("Live Studio")
+                .setContentText(message)
+                .setOngoing(true)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setSmallIcon(android.R.drawable.presence_video_online)
+                .setContentTitle("Live Studio")
+                .setContentText(message)
+                .setOngoing(true)
+                .build()
+        }
+    }
+
+    private fun finishSession(status: String, message: String, stopProjection: Boolean) {
+        if (finished) return
+        finished = true
+        val publisher = stream
+        stream = null
+        runCatching {
+            if (publisher?.isStreaming == true) publisher.stopStream()
+        }
+        runCatching { publisher?.release() }
+
+        val projection = mediaProjection
+        mediaProjection = null
+        projectionCallback?.let { callback -> runCatching { projection?.unregisterCallback(callback) } }
+        projectionCallback = null
+        if (stopProjection) runCatching { projection?.stop() }
+
+        publishStatus(status, message)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    private fun publishStatus(status: String, message: String) {
+        getSharedPreferences(STATUS_PREFERENCES, MODE_PRIVATE).edit()
+            .putString(KEY_STATUS, status)
+            .putString(KEY_MESSAGE, message)
+            .apply()
+        sendBroadcast(
+            Intent(ACTION_STATUS)
+                .setPackage(packageName)
+                .putExtra(EXTRA_STATUS, status)
+                .putExtra(EXTRA_MESSAGE, message)
+        )
+        if (status == STATUS_CONNECTING || status == STATUS_STREAMING) {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(message))
+        }
+    }
+
+    override fun onConnectionStarted(url: String) {
+        publishStatus(STATUS_CONNECTING, "Conectando ao servidor RTMP…")
+    }
+
+    override fun onConnectionSuccess() {
+        publishStatus(STATUS_STREAMING, "Ao vivo • transmissão conectada.")
+    }
+
+    override fun onNewBitrate(bitrate: Long) {
+        if (!finished) {
+            val mbps = bitrate / 1_000_000f
+            publishStatus(STATUS_STREAMING, "Ao vivo • envio " + String.format("%.1f Mbps", mbps))
+        }
+    }
+
+    override fun onConnectionFailed(reason: String) {
+        mainHandler.post {
+            finishSession(STATUS_ERROR, "Falha na conexão. Confira servidor, chave e rede.", stopProjection = true)
+        }
+    }
+
+    override fun onDisconnect() {
+        if (!finished) {
+            mainHandler.post {
+                finishSession(STATUS_IDLE, "Transmissão desconectada.", stopProjection = true)
+            }
+        }
+    }
+
+    override fun onAuthError() {
+        mainHandler.post {
+            finishSession(STATUS_ERROR, "Falha de autenticação. Confira a chave de transmissão.", stopProjection = true)
+        }
+    }
+
+    override fun onAuthSuccess() {
+        publishStatus(STATUS_CONNECTING, "Autenticação aceita • aguardando vídeo.")
+    }
+
+    override fun onDestroy() {
+        if (!finished) finishSession(STATUS_IDLE, "Transmissão encerrada.", stopProjection = true)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "io.github.mauriciogamedev.livestudio.stream.START"
+        const val ACTION_STOP = "io.github.mauriciogamedev.livestudio.stream.STOP"
+        const val ACTION_STATUS = "io.github.mauriciogamedev.livestudio.stream.STATUS"
+        const val EXTRA_RESULT_CODE = "projection_result_code"
+        const val EXTRA_PROJECTION_DATA = "projection_result_data"
+        const val EXTRA_STATUS = "status"
+        const val EXTRA_MESSAGE = "message"
+
+        const val STATUS_PREFERENCES = "live_studio_stream_status"
+        const val KEY_STATUS = "status"
+        const val KEY_MESSAGE = "message"
+        const val STATUS_IDLE = "IDLE"
+        const val STATUS_CONNECTING = "CONNECTING"
+        const val STATUS_STREAMING = "STREAMING"
+        const val STATUS_ERROR = "ERROR"
+
+        private const val CHANNEL_ID = "live_studio_stream"
+        private const val NOTIFICATION_ID = 7312
+    }
+}
