@@ -10,15 +10,15 @@ android {
         applicationId = "io.github.mauriciogamedev.livestudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     buildTypes {
         debug {
             // CI debug signing keys are ephemeral; isolate this preview so earlier installs
             // and their local scene documents remain untouched.
-            applicationIdSuffix = ".preview.centerbg"
+            applicationIdSuffix = ".preview.composite"
             versionNameSuffix = "-preview"
         }
         release {

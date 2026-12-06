@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.3.0
+## Estado atual — 0.4.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -17,12 +17,13 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Persistência local e migração dos marcadores antigos para a nova geometria.
 - Configuração RTMP/RTMPS com URL do servidor e chave separadas.
 - Credenciais criptografadas com AES-GCM e chave não exportável do Android Keystore.
-- Serviço de primeiro plano com MediaProjection, captura de tela e publicação por RootEncoder 2.8.1.
+- Serviço de primeiro plano com MediaProjection e áudio interno/microfone conforme permissões e políticas Android.
+- Compositor independente em 720 × 1280: a captura do jogo aparece somente dentro da camada CAPTURE 16:9; fundo, imagens, texto, QR e snapshots Web/chat seguem a ordem das camadas. A interface do Live Studio não é usada como fonte do encoder.
 - Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
 
-## Limite importante desta versão
+## Limites importantes desta versão
 
-O serviço envia a captura do dispositivo diretamente para RTMP. As camadas Web, texto, imagem e QR do editor ainda não são misturadas ao vídeo enviado; a integração do modelo de cenas com um compositor off-screen é a próxima etapa. A camada de captura no editor é um marcador 16:9, não um preview ao vivo da captura.
+O compositor de saída está implementado, mas ainda precisa de validação física no Galaxy S21 FE e teste de ponta a ponta com Restream/TikTok. Web/chat são renderizados em snapshots periódicos; conteúdos protegidos por DRM ou superfícies de vídeo que não podem ser desenhadas por View.draw podem não aparecer. A camada CAPTURE recebe a tela projetada pelo Android, não uma captura direta de um aplicativo escolhido individualmente.
 
 Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlaybackCapture. Cada jogo precisa permitir a captura segundo a política de áudio do próprio aplicativo. Quando um jogo bloqueia a captura interna, o áudio do jogo pode não chegar. Cada sessão MediaProjection pede novamente a autorização do usuário.
 
@@ -36,7 +37,7 @@ Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlayb
 
 ## Build
 
-O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.centerbg` e o nome "Live Studio Preview • Center & Background". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais das prévias anteriores permanecem preservados nelas. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
+O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.composite` e o nome "Live Studio Preview • Compositor". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais das prévias anteriores permanecem preservados nelas. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
 
 O workflow .github/workflows/bootstrap-source.yml compila :app:assembleDebug e publica o APK como artefato do GitHub Actions.
 

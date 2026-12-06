@@ -16,7 +16,7 @@ import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
-import com.pedro.encoder.input.sources.video.ScreenSource
+import io.github.mauriciogamedev.livestudio.data.SceneSnapshotCodec
 import com.pedro.library.generic.GenericStream
 
 /**
@@ -27,6 +27,7 @@ class LiveStreamService : Service(), ConnectChecker {
     private var stream: GenericStream? = null
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
+    private var sceneCompositor: SceneCompositor? = null
     private var finished = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -50,6 +51,8 @@ class LiveStreamService : Service(), ConnectChecker {
                 ?: throw IllegalStateException("Configure servidor RTMP e chave antes de iniciar.")
             val config = StreamConfig(credentials.serverUrl, credentials.streamKey)
             val endpoint = config.buildEndpoint()
+            val scene = SceneSnapshotCodec.decode(intent.getStringExtra(EXTRA_SCENE_JSON))
+                ?: throw IllegalStateException("Não foi possível carregar a cena selecionada para a transmissão.")
 
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
             val projectionData = getProjectionIntent(intent)
@@ -79,7 +82,7 @@ class LiveStreamService : Service(), ConnectChecker {
             // failure path releases codecs, sources and GL resources.
             stream = publisher
             publisher.getGlInterface().setForceRender(true, config.framesPerSecond)
-            publishStatus(STATUS_PREPARING, "Preparando codificação e captura de tela…")
+            publishStatus(STATUS_PREPARING, "Preparando codificação e composição da cena…")
 
             val videoReady = publisher.prepareVideo(
                 config.width,
@@ -99,9 +102,21 @@ class LiveStreamService : Service(), ConnectChecker {
             )
             if (!audioReady) throw IllegalStateException("Não foi possível preparar a captura de áudio.")
 
-            publisher.changeVideoSource(ScreenSource(applicationContext, projection))
+            // The scene is already portrait at the encoder input. Prevent RootEncoder's
+            // camera-oriented default transform from rotating this software-rendered frame.
+            publisher.getGlInterface().setCameraOrientation(0)
+            publisher.getGlInterface().setIsPortrait(true)
             publishStatus(STATUS_CONNECTING, "Conectando ao servidor RTMP…")
             publisher.startStream(endpoint)
+            val compositor = SceneCompositor(
+                applicationContext,
+                projection,
+                publisher.getSurfaceTexture(),
+                scene,
+                config
+            )
+            sceneCompositor = compositor
+            compositor.start()
         } catch (error: Exception) {
             finishSession(
                 STATUS_ERROR,
@@ -168,6 +183,9 @@ class LiveStreamService : Service(), ConnectChecker {
     private fun finishSession(status: String, message: String, stopProjection: Boolean) {
         if (finished) return
         finished = true
+        sceneCompositor?.release()
+        sceneCompositor = null
+
         val publisher = stream
         stream = null
         runCatching {
@@ -258,6 +276,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_STATUS = "io.github.mauriciogamedev.livestudio.stream.STATUS"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_result_data"
+        const val EXTRA_SCENE_JSON = "scene_snapshot_json"
         const val EXTRA_STATUS = "status"
         const val EXTRA_MESSAGE = "message"
 

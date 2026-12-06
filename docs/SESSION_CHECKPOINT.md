@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-0.3.0 — Center alignment, full-bleed image backgrounds, image resizing + editor audit
+0.4.0 — Independent scene compositor and isolated RTMP output
 
 ## Implemented
 
@@ -17,19 +17,20 @@
 - Image overlays support size +/- controls as well as the resize handle. Resize bounds allow a source to cover the full canvas.
 - RTMP/RTMPS server URL and stream key configuration is connected to MainActivity.
 - Credentials are encrypted with AES-GCM using a non-exportable Android Keystore key.
-- Foreground MediaProjection service captures the device display and sends it through RootEncoder.
+- Foreground service captures the display into an ImageReader input and renders its frames only inside the selected CAPTURE layer.
+- SceneCompositor draws the complete 720 × 1280 scene into RootEncoder's NoVideoSource SurfaceTexture. Back-to-front order is respected for backgrounds, capture, images, text, QR and Web/chat snapshots; the Live Studio Activity is not the encoder source.
 - Initial publisher profile is 720 × 1280 at 30 FPS; internal game audio is attempted with microphone on Android 10+ and remains subject to each game's capture policy.
 
 ## Explicit limitations
 
-- RTMP currently publishes the Android display directly. Scene layers (web, text, image, QR, chat and per-layer capture placement) are not yet composited into outgoing video.
-- The editor capture layer remains a 16:9 source placeholder, not a live capture preview.
+- The compositor has not yet been validated on the physical Galaxy S21 FE or with an end-to-end Restream/TikTok live.
+- Web/chat content is snapshotted periodically; DRM, secure video surfaces and some hardware-rendered content may not be available through View.draw.
 - Camera, local recording, screensaver/privacy source, chat provider authentication and audio meters are not implemented.
 - No physical S21 FE end-to-end Restream/TikTok test has been performed by this development run.
 
 ## Preview install identity
 
-- This expansion uses `io.github.mauriciogamedev.livestudio.preview.centerbg`, separate from previous CI preview package IDs. It avoids signature-conflict uninstall prompts and preserves data in previous preview installations; the new package starts with its own local scene document.
+- This expansion uses `io.github.mauriciogamedev.livestudio.preview.composite`, separate from previous CI preview package IDs. It avoids signature-conflict uninstall prompts and preserves data in previous preview installations; the new package starts with its own local scene document.
 
 ## Validation
 
@@ -38,9 +39,9 @@ GitHub Actions is the build gate. The latest workflow must resolve RootEncoder 2
 ## Next steps
 
 1. Confirm CI build and inspect the generated APK.
-2. Test RTMP with Restream credentials, then verify TikTok receives the vertical stream.
+2. Test RTMP with Restream credentials, then verify TikTok receives only the scene layers and not the editor or Android system UI.
 3. Test capture centering and confirm the source remains horizontal 16:9 inside the 9:16 canvas.
 4. Test full-bleed background image cropping and normal image-overlay resizing on device.
 5. Test WebView zoom controls and layer ordering with mixed source types.
-6. Implement the off-screen compositor from the same Scene and SceneLayer model and route its output into the encoder instead of the Android display.
+6. Confirm that removing the CAPTURE layer removes the projected screen content from the outgoing scene.
 7. Add camera, audio control/metering, privacy screensaver and local recording.

@@ -29,6 +29,7 @@ import io.github.mauriciogamedev.livestudio.data.LayerKind
 import io.github.mauriciogamedev.livestudio.data.Scene
 import io.github.mauriciogamedev.livestudio.data.SceneLayer
 import io.github.mauriciogamedev.livestudio.data.SceneRepository
+import io.github.mauriciogamedev.livestudio.data.SceneSnapshotCodec
 import io.github.mauriciogamedev.livestudio.data.StudioDocument
 import io.github.mauriciogamedev.livestudio.editor.ScenePreviewView
 import io.github.mauriciogamedev.livestudio.stream.LiveStreamService
@@ -42,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var layersContainer: LinearLayout
     private lateinit var scenesContainer: LinearLayout
     private var selectedLayerId: String? = null
+    private var pendingStreamSceneJson: String? = null
     private lateinit var streamStatusText: TextView
     private lateinit var streamActionButton: TextView
     private var streamReceiverRegistered = false
@@ -165,7 +167,7 @@ class MainActivity : Activity() {
         brand.addView(label("LIVE STUDIO", 20, textPrimary, bold = true))
         brand.addView(label("ESTÚDIO DE TRANSMISSÃO MOBILE", 9, textSecondary, bold = true), margins(top = 2))
         row.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chip("VERSÃO 0.3", null, highlighted = true))
+        row.addView(chip("VERSÃO 0.4", null, highlighted = true))
         return row
     }
 
@@ -198,8 +200,8 @@ class MainActivity : Activity() {
             background = rounded(panel, 14)
         }
         box.addView(label("ESTADO DA TRANSMISSÃO", 10, accent, bold = true))
-        box.addView(label("Captura direta do dispositivo • RTMP / RTMPS • 720p30 vertical", 13, textPrimary, bold = true), margins(top = 6))
-        box.addView(label("Nesta etapa, a live envia a tela do celular. As camadas do editor ainda não entram no vídeo transmitido; isso será ligado pelo compositor de cenas.", 11, textSecondary), margins(top = 5))
+        box.addView(label("Composição de cena • RTMP / RTMPS • 720p30 vertical", 13, textPrimary, bold = true), margins(top = 6))
+        box.addView(label("A live envia somente a cena montada. A tela do jogo aparece apenas dentro da camada de captura 16:9; a interface do editor fica fora do vídeo.", 11, textSecondary), margins(top = 5))
         return box
     }
 
@@ -277,13 +279,16 @@ class MainActivity : Activity() {
                     action = LiveStreamService.ACTION_START
                     putExtra(LiveStreamService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(LiveStreamService.EXTRA_PROJECTION_DATA, data)
+                    putExtra(LiveStreamService.EXTRA_SCENE_JSON, pendingStreamSceneJson)
                 }
+                pendingStreamSceneJson = null
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(serviceIntent)
                 } else {
                     startService(serviceIntent)
                 }
             } else {
+                pendingStreamSceneJson = null
                 toast("Permissão de captura cancelada.")
             }
             return
@@ -662,7 +667,7 @@ class MainActivity : Activity() {
         box.addView(buttons, margins(top = 12))
         box.addView(
             label(
-                "A captura pede autorização do Android. Em Android 10+, o áudio interno só chega quando o jogo permite captura; o microfone é combinado quando autorizado.",
+                "A captura do jogo fica limitada à camada 16:9. Em Android 10+, o áudio interno depende da política do jogo; o microfone é combinado quando autorizado.",
                 10,
                 textSecondary
             ),
@@ -754,6 +759,12 @@ class MainActivity : Activity() {
     }
 
     private fun requestScreenCaptureConsent() {
+        val scene = document.selectedScene() ?: run {
+            toast("Crie ou selecione uma cena antes de iniciar a live.")
+            return
+        }
+        saveDocument()
+        pendingStreamSceneJson = SceneSnapshotCodec.encode(scene)
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
     }

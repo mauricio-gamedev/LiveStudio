@@ -13,11 +13,11 @@ Scene dimensions are normalized to the canvas. A portrait TikTok canvas is 9:16;
 
 MainActivity requests microphone permission and MediaProjection consent, then starts LiveStreamService with the one-time result token.
 
-LiveStreamService obtains MediaProjection once for the session, feeds ScreenSource into RootEncoder, mixes internal playback plus microphone on Android 10+ where available, encodes H.264/AAC and publishes via RTMP/RTMPS.
+LiveStreamService obtains MediaProjection once per session and shares it with AudioPlaybackCapture plus one landscape capture VirtualDisplay. SceneCompositor receives those frames through ImageReader and draws them only inside the selected CAPTURE layer. The completed scene is rendered into RootEncoder's NoVideoSource SurfaceTexture; the editor Activity is not used as an encoder source.
 
 ## Explicit remaining gap
 
-The first RTMP milestone streams the Android display directly. It does not yet composite the editor's WebView, text, image, QR, chat and capture-layer model into the transmitted frames. The next rendering milestone must build an off-screen compositor from the same Scene and SceneLayer model and feed that output to the encoder.
+The scene compositor draws backgrounds, images, text, QR codes, Web/chat snapshots and the 16:9 capture rectangle into a separate encoder surface. The editor UI is isolated from outgoing video. Web/chat are snapshotted periodically and need device validation; protected or hardware-overlay web content may not be available through snapshots.
 
 ## Android capture rules
 
@@ -29,7 +29,7 @@ The first RTMP milestone streams the Android display directly. It does not yet c
 
 ## Next modules
 
-1. Off-screen scene compositor with matching 16:9 / 9:16 canvas geometry.
-2. Route the composed surface to H.264/AAC instead of full-device display capture.
+1. Validate the compositor on the Galaxy S21 FE and confirm the TikTok/Restream output contains only scene content.
+2. Improve WebView snapshot fidelity and add dynamic scene updates while streaming.
 3. Add camera and independent audio controls / meters.
 4. Add chat providers, privacy scene and local recording.
