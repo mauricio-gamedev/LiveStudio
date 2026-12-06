@@ -16,9 +16,9 @@ android {
 
     buildTypes {
         debug {
-            // Keep the new CI preview installable alongside the user's previous
-            // debug build, which may have been signed by another ephemeral runner.
-            applicationIdSuffix = ".preview"
+            // Use a unique package for this milestone: CI debug signing keys are ephemeral,
+            // so the new APK can coexist with earlier previews without uninstalling them.
+            applicationIdSuffix = ".preview.zoomlayers"
             versionNameSuffix = "-preview"
         }
         release {

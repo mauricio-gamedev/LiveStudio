@@ -24,6 +24,10 @@
 - Camera, local recording, screensaver/privacy source, chat provider authentication and audio meters are not implemented.
 - No physical S21 FE end-to-end Restream/TikTok test has been performed by this development run.
 
+## Preview install identity
+
+- This expansion uses `io.github.mauriciogamedev.livestudio.preview.zoomlayers`, separate from previous CI preview package IDs. It avoids signature-conflict uninstall prompts and preserves data in previous preview installations; the new package starts with its own local scene document.
+
 ## Validation
 
 GitHub Actions is the build gate. The latest workflow must resolve RootEncoder 2.8.1 from JitPack and successfully create the debug APK. Install and test on the Galaxy S21 FE before treating RTMP, touch and capture behavior as device-validated.

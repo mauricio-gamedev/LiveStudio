@@ -33,7 +33,7 @@ Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlayb
 
 ## Build
 
-O APK debug usa o identificador separado `io.github.mauriciogamedev.livestudio.preview` e o nome "Live Studio Preview". Ele pode ser instalado ao lado da versão anterior sem substituir nem apagar os dados dela. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
+O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.zoomlayers` e o nome "Live Studio Preview • Zoom". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais da prévia anterior permanecem preservados nela. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
 
 O workflow .github/workflows/bootstrap-source.yml compila :app:assembleDebug e publica o APK como artefato do GitHub Actions.
 
