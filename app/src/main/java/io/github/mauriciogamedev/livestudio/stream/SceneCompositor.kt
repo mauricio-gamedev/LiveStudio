@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -81,6 +82,24 @@ class SceneCompositor(
     private val webSources = mutableMapOf<String, WebSource>()
     private val captureBytes = ByteArray(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4)
     private val renderLock = Any()
+    @Volatile private var rendererFps = 0
+    @Volatile private var lastRenderDurationMs = 0L
+    @Volatile private var missedFrameDeadlines = 0L
+    private var nextFrameUptimeMs = 0L
+    private var renderWindowStartedAtMs = 0L
+    private var renderWindowFrameCount = 0
+
+    data class RendererStats(
+        val fps: Int,
+        val lastFrameDurationMs: Long,
+        val missedFrameDeadlines: Long
+    )
+
+    fun getRendererStats(): RendererStats = RendererStats(
+        fps = rendererFps,
+        lastFrameDurationMs = lastRenderDurationMs,
+        missedFrameDeadlines = missedFrameDeadlines
+    )
 
     private data class WebSource(
         val layer: SceneLayer,
@@ -92,8 +111,34 @@ class SceneCompositor(
     private val renderRunnable = object : Runnable {
         override fun run() {
             if (!running) return
+
+            val frameStartedAtMs = SystemClock.uptimeMillis()
             renderFrame()
-            renderHandler?.postDelayed(this, FRAME_INTERVAL_MS)
+            val frameFinishedAtMs = SystemClock.uptimeMillis()
+            lastRenderDurationMs = (frameFinishedAtMs - frameStartedAtMs).coerceAtLeast(0L)
+            updateRendererFps(frameFinishedAtMs)
+
+            // Use an absolute 30 FPS timeline. Waiting 33 ms after each render adds
+            // render time to every interval and silently reduces output FPS under load.
+            if (nextFrameUptimeMs == 0L) nextFrameUptimeMs = frameStartedAtMs
+            nextFrameUptimeMs += FRAME_INTERVAL_MS
+            if (nextFrameUptimeMs <= frameFinishedAtMs) {
+                val missed = ((frameFinishedAtMs - nextFrameUptimeMs) / FRAME_INTERVAL_MS) + 1L
+                missedFrameDeadlines += missed
+                nextFrameUptimeMs += missed * FRAME_INTERVAL_MS
+            }
+            renderHandler?.postAtTime(this, nextFrameUptimeMs)
+        }
+    }
+
+    private fun updateRendererFps(frameFinishedAtMs: Long) {
+        if (renderWindowStartedAtMs == 0L) renderWindowStartedAtMs = frameFinishedAtMs
+        renderWindowFrameCount++
+        val elapsed = frameFinishedAtMs - renderWindowStartedAtMs
+        if (elapsed >= 1_000L) {
+            rendererFps = (renderWindowFrameCount * 1_000f / elapsed).roundToInt()
+            renderWindowFrameCount = 0
+            renderWindowStartedAtMs = frameFinishedAtMs
         }
     }
 
@@ -170,6 +215,12 @@ class SceneCompositor(
             ) ?: throw IllegalStateException("Não foi possível iniciar a captura da fonte de jogo.")
         }
 
+        rendererFps = 0
+        lastRenderDurationMs = 0L
+        missedFrameDeadlines = 0L
+        nextFrameUptimeMs = 0L
+        renderWindowStartedAtMs = 0L
+        renderWindowFrameCount = 0
         running = true
         mainHandler.post(webRefreshRunnable)
         renderHandler?.post(renderRunnable)
@@ -549,6 +600,6 @@ class SceneCompositor(
         private const val CAPTURE_WIDTH = 1280
         private const val CAPTURE_HEIGHT = 720
         private const val FRAME_INTERVAL_MS = 33L
-        private const val WEB_REFRESH_INTERVAL_MS = 200L
+        private const val WEB_REFRESH_INTERVAL_MS = 400L
     }
 }

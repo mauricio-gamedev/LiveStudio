@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private var pendingStreamCanvasWidthPx = 0
     private var pendingStreamCanvasHeightPx = 0
     private lateinit var streamStatusText: TextView
+    private lateinit var streamDiagnosticsText: TextView
     private lateinit var streamActionButton: TextView
     private lateinit var privacyScreenButton: TextView
     private lateinit var privacyImageStatusText: TextView
@@ -63,7 +64,7 @@ class MainActivity : Activity() {
 
     private val streamStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == LiveStreamService.ACTION_STATUS) updateStreamPanel()
+            if (intent?.action == LiveStreamService.ACTION_STATUS || intent?.action == LiveStreamService.ACTION_DIAGNOSTICS) updateStreamPanel()
         }
     }
 
@@ -84,7 +85,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val filter = IntentFilter(LiveStreamService.ACTION_STATUS)
+        val filter = IntentFilter().apply {
+            addAction(LiveStreamService.ACTION_STATUS)
+            addAction(LiveStreamService.ACTION_DIAGNOSTICS)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(streamStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -766,6 +770,19 @@ class MainActivity : Activity() {
         box.addView(label("RTMP / RTMPS", 17, textPrimary, bold = true), margins(top = 5))
         streamStatusText = label("Configure servidor e chave para começar.", 12, textSecondary)
         box.addView(streamStatusText, margins(top = 6))
+        val diagnosticsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            background = rounded(panelRaised, 10)
+        }
+        diagnosticsPanel.addView(label("DIAGNÓSTICO DO ENVIO", 9, accent, bold = true))
+        streamDiagnosticsText = label("As métricas aparecem durante a transmissão.", 10, textSecondary)
+        diagnosticsPanel.addView(streamDiagnosticsText, margins(top = 4))
+        diagnosticsPanel.addView(
+            label("Mostra a fila RTMP e o ritmo local do compositor. Não mede o buffer interno do TikTok ou do player receptor.", 9, textSecondary),
+            margins(top = 4)
+        )
+        box.addView(diagnosticsPanel, margins(top = 9))
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1032,6 +1049,40 @@ class MainActivity : Activity() {
         val state = preferences.getString(LiveStreamService.KEY_STATUS, LiveStreamService.STATUS_IDLE)
         val message = preferences.getString(LiveStreamService.KEY_MESSAGE, null)
         streamStatusText.text = message ?: "Configure o servidor RTMP e a chave."
+        if (::streamDiagnosticsText.isInitialized) {
+            val diagnostics = getSharedPreferences(LiveStreamService.DIAGNOSTICS_PREFERENCES, MODE_PRIVATE)
+            val hasMetrics = diagnostics.contains(LiveStreamService.KEY_DIAG_SEND_BITRATE_BPS)
+            streamDiagnosticsText.text = if (!hasMetrics) {
+                "As métricas aparecem durante a transmissão."
+            } else {
+                val bitrate = diagnostics.getLong(LiveStreamService.KEY_DIAG_SEND_BITRATE_BPS, 0L)
+                val queueMs = diagnostics.getLong(LiveStreamService.KEY_DIAG_QUEUE_DELAY_MS, -1L)
+                val queuePercent = diagnostics.getFloat(LiveStreamService.KEY_DIAG_QUEUE_PERCENT, 0f)
+                val throughput = diagnostics.getString(LiveStreamService.KEY_DIAG_THROUGHPUT, "UNKNOWN")
+                val droppedVideo = diagnostics.getLong(LiveStreamService.KEY_DIAG_DROPPED_VIDEO_FRAMES, 0L)
+                val droppedAudio = diagnostics.getLong(LiveStreamService.KEY_DIAG_DROPPED_AUDIO_FRAMES, 0L)
+                val renderFps = diagnostics.getInt(LiveStreamService.KEY_DIAG_RENDER_FPS, 0)
+                val renderMs = diagnostics.getLong(LiveStreamService.KEY_DIAG_RENDER_FRAME_MS, 0L)
+                val missed = diagnostics.getLong(LiveStreamService.KEY_DIAG_RENDER_MISSED, 0L)
+                val queueText = if (queueMs >= 0L) "$queueMs ms" else "medindo"
+                val statusText = when (throughput) {
+                    "INSUFFICIENT" -> "upload congestionado"
+                    "SUFFICIENT" -> "upload suficiente"
+                    else -> "avaliando upload"
+                }
+                "Envio %.2f Mbps • fila %s (%.0f%%) • %s\nCompositor %d FPS • quadro %d ms • prazos perdidos %d\nDescartes RTMP: %d vídeo / %d áudio".format(
+                    bitrate / 1_000_000f,
+                    queueText,
+                    queuePercent,
+                    statusText,
+                    renderFps,
+                    renderMs,
+                    missed,
+                    droppedVideo,
+                    droppedAudio
+                )
+            }
+        }
         val active = state == LiveStreamService.STATUS_CONNECTING ||
             state == LiveStreamService.STATUS_STREAMING ||
             state == "PREPARING"

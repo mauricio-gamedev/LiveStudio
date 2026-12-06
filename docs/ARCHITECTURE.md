@@ -25,6 +25,12 @@ The RTMP publisher uses RootEncoder 2.8.2. The default video target is 2.8 Mb/s 
 
 The microphone preference is saved locally and applied at session creation. Disabling it on Android 10+ selects an internal-playback-only audio source, preserving compatible game audio without starting the physical microphone capture. Restoring the privacy slate uses the same selected audio path, so voice remains excluded while the microphone preference is off.
 
+## Output cadence and diagnostics (0.8.0)
+
+The scene renderer schedules each frame against an absolute 30 FPS timeline. It does not add another 33 ms wait after the work of rendering a frame; missed frame deadlines are counted and the next deadline is advanced rather than allowing cadence drift. Web/chat snapshots are refreshed at 400 ms intervals to reduce main-thread drawing pressure.
+
+While streaming, the app reports outgoing bitrate, RTMP sender queue size expressed as an estimated queued duration, queue congestion percentage, RootEncoder's insufficient/sufficient throughput classification, RTMP dropped frames, compositor FPS, last render duration and missed render deadlines. These are sender-side diagnostics. They do not expose or change the receiver's playback buffer. RootEncoder's setDelay option is intentionally not used: it adds a cache/delay before sending and therefore increases stream latency rather than enlarging the viewer's playback buffer.
+
 ## Explicit remaining gap
 
 The scene compositor draws backgrounds, images, text, QR codes, Web/chat snapshots and the 16:9 capture rectangle into a separate encoder surface. The editor UI is isolated from outgoing video. Web/chat are snapshotted periodically and need device validation; protected or hardware-overlay web content may not be available through snapshots.

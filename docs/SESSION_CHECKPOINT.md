@@ -2,10 +2,15 @@
 
 ## Current milestone
 
-0.7.0 — Adaptive RTMP stability and pre-live microphone control
+0.8.0 — Fixed compositor cadence and sender-side playback diagnostics
 
 ## Implemented
 
+- SceneCompositor targets a fixed 30 FPS timeline with absolute Handler deadlines; render duration is no longer added to a new 33 ms delay after every frame.
+- Renderer tracks actual output FPS, per-frame render duration and missed frame deadlines.
+- Web/chat snapshots refresh at 400 ms rather than 200 ms to reduce main-thread drawing pressure.
+- A live diagnostics panel reports outgoing bitrate, estimated RTMP sender-queue duration, queue congestion, throughput classification, dropped RTMP frames, compositor FPS and missed render deadlines.
+- Does not use RootEncoder setDelay/cache delay as a supposed fix for receiver buffering; it would only increase latency before sending.
 - RootEncoder upgraded to 2.8.2, including its TCP resolved-address fallback improvements.
 - RTMP video starts at 2.8 Mb/s instead of 3.5 Mb/s and adapts from the encoder's outbound send-queue statistics. The configured video range is 1.0–2.8 Mb/s; the audio budget is included in adapter measurements and excluded from the video target passed to MediaCodec.
 - Queue-aware bitrate recovery probes are spaced 30 minutes apart, limiting repeated bitrate changes on Samsung devices while still allowing the target to recover when network capacity improves.
@@ -27,12 +32,14 @@
 - The editor canvas pixel width/height are passed into the service. Off-screen Web/chat views are measured at the exact editor viewport size before their snapshots are scaled into the output scene, aligning responsive layout and page zoom with the preview.
 - Privacy screen can be toggled from the stream panel or the persistent foreground notification. It replaces the entire outgoing video with a neutral slate and changes the audio source to NoAudioSource; the RTMP session stays active. Disabling it restores a fresh mixed-audio or microphone source.
 - The user can choose, preview, replace or clear a custom privacy image. Its URI is stored locally with persistable read access and sent to the active service; the compositor displays the complete image in FIT_CENTER without cropping or stretching.
-- The 0.7.0 update retains the 0.6.0 package suffix `.preview.fixed` and the same dedicated persistent PKCS#12 signing key; it can update the installed 0.6.0 app in place. Push builds require three GitHub Actions secrets; PR builds do not receive the private key and their APKs are not valid update artifacts.
+- The 0.8.0 update retains the 0.6.0 package suffix `.preview.fixed` and the same dedicated persistent PKCS#12 signing key; it can update the installed 0.6.0 app in place. Push builds require three GitHub Actions secrets; PR builds do not receive the private key and their APKs are not valid update artifacts.
 - The 0.5.0 package remains installed separately. The new 0.6.0 package starts with its own local scenes/config; future 0.7.x updates will install over the same package without uninstalling.
 - Initial publisher profile is 720 × 1280 at 30 FPS; internal game audio is attempted with microphone on Android 10+ and remains subject to each game's capture policy.
 
 ## Explicit limitations
 
+- The diagnostics panel measures the publisher and local compositor. It cannot read or enlarge the player-side buffer on the Galaxy A06.
+- The next private live test must compare the S21 FE's RTMP queue/drop metrics and compositor FPS against the A06 playback behavior. If publisher metrics remain healthy while the spinner persists, investigation should move to the ingest/playback platform or viewer network/player.
 - The adaptive bitrate path needs a private live test with the Galaxy S21 FE as publisher and Galaxy A06 as viewer. Confirm whether the A06 loading indicator occurs less often, note the actual send bitrate, and compare both Wi-Fi and mobile data when practical.
 - Send-queue adaptation can react to upload congestion; it cannot repair viewer-side Wi-Fi/mobile-data weakness, platform ingest issues or a player-side decoder problem by itself.
 - Microphone-off on Android 10+ still requires Android's RECORD_AUDIO permission for AudioPlaybackCapture of compatible game audio, but the physical microphone source is not started.

@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.7.0
+## Estado atual — 0.8.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -22,7 +22,7 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Web/chat usam a mesma dimensão de viewport em pixels da prévia do editor antes de serem reduzidos para o canvas final, mantendo o zoom e o layout CSS mais próximos entre editor e transmissão.
 - Modo Tela Segura acionável pelo editor ou pela notificação persistente: substitui todas as camadas por uma tela neutra e troca a fonte de áudio por NoAudioSource enquanto estiver ativo. A transmissão RTMP continua conectada.
 - A Tela Segura aceita uma imagem escolhida pelo usuário, armazena a referência local e a exibe preservando a proporção completa do arquivo, sem cortes. A imagem pode ser trocada ou removida durante a live.
-- A prévia 0.7.0 usa uma chave de assinatura persistente configurada por GitHub Actions secrets, para permitir futuras atualizações por cima sem desinstalação.
+- A prévia 0.8.0 usa uma chave de assinatura persistente configurada por GitHub Actions secrets, para permitir futuras atualizações por cima sem desinstalação.
 - Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
 
 ## Limites importantes desta versão
@@ -57,10 +57,20 @@ O workflow .github/workflows/bootstrap-source.yml assina os builds de push com u
 Samsung Galaxy S21 FE 5G. 720p30 é um perfil inicial, não uma garantia de estabilidade térmica ou de rede. 1080p e 60 FPS serão avaliados depois de medições reais.
 
 
-## Expansão 0.7.0
+## Expansão 0.8.0
 
 - Estabilidade RTMP aprimorada com bitrate adaptativo baseado no tamanho da fila real de envio, em vez de depender apenas da taxa média observada.
 - Perfil inicial reduzido para 2,8 Mb/s em 720p30, com adaptação entre 1,0 e 2,8 Mb/s para reagir a congestionamento de upload.
 - Controle persistente para incluir ou silenciar a voz antes de iniciar a live. No Android 10+, a opção desligada mantém o áudio interno compatível do jogo sem iniciar a captura física do microfone.
 - Atualização para RootEncoder 2.8.2.
 - O pacote e a chave de assinatura permanecem os mesmos da versão 0.6.0; as atualizações 0.7.x são instaladas por cima, sem desinstalar.
+
+
+## Expansão 0.8.0 — Ritmo de saída e diagnóstico
+
+- O compositor agora agenda os quadros por uma linha do tempo fixa de 30 FPS. O tempo de desenho não é mais somado a uma espera extra de 33 ms depois de cada quadro.
+- O app mede FPS real do compositor, duração do último quadro e prazos de renderização perdidos.
+- Atualização de snapshots Web/chat reduzida de 200 ms para 400 ms para diminuir o trabalho de desenho na thread principal.
+- Novo painel de diagnóstico ao vivo: bitrate enviado, duração estimada da fila RTMP, congestão da fila, classificação de throughput, quadros descartados pelo RTMP, FPS do compositor e prazos perdidos.
+- O painel mede o lado transmissor; não altera nem lê o buffer interno do player receptor. O atraso/cache de envio RTMP não é usado como substituto do buffer de reprodução.
+- O pacote `.preview.fixed` e a chave de assinatura permanecem os mesmos; a versão 0.8.0 deve atualizar por cima da 0.7.0.

@@ -58,6 +58,7 @@ class LiveStreamService : Service(), ConnectChecker {
         privacyScreenEnabled = false
         microphoneEnabled = intent.getBooleanExtra(EXTRA_MICROPHONE_ENABLED, true)
         bitrateAdapter = null
+        getSharedPreferences(DIAGNOSTICS_PREFERENCES, MODE_PRIVATE).edit().clear().apply()
         try {
             startForegroundForCapture()
             val credentials = StreamCredentialStore(this).load()
@@ -337,9 +338,32 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     override fun onStreamingStats(report: StreamingStatsReport?) {
-        if (!finished && report != null) {
-            bitrateAdapter?.onStreamingStats(report)
+        if (finished || report == null) return
+        bitrateAdapter?.onStreamingStats(report)
+
+        val publisher = stream ?: return
+        val sender = publisher.getStreamClient()
+        val renderer = sceneCompositor?.getRendererStats()
+        val measuredBitrate = report.smoothedBitrate.coerceAtLeast(0L)
+        val queuedDelayMs = if (measuredBitrate > 0L) {
+            (report.queueBytesOut * 8_000L / measuredBitrate).coerceAtLeast(0L)
+        } else {
+            -1L
         }
+        getSharedPreferences(DIAGNOSTICS_PREFERENCES, MODE_PRIVATE).edit()
+            .putLong(KEY_DIAG_SEND_BITRATE_BPS, measuredBitrate)
+            .putLong(KEY_DIAG_QUEUE_BYTES, report.queueBytesOut)
+            .putLong(KEY_DIAG_QUEUE_DELAY_MS, queuedDelayMs)
+            .putFloat(KEY_DIAG_QUEUE_PERCENT, report.queueCongestionPercent)
+            .putString(KEY_DIAG_THROUGHPUT, report.throughput.name)
+            .putLong(KEY_DIAG_DROPPED_VIDEO_FRAMES, sender.getDroppedVideoFrames())
+            .putLong(KEY_DIAG_DROPPED_AUDIO_FRAMES, sender.getDroppedAudioFrames())
+            .putInt(KEY_DIAG_RENDER_FPS, renderer?.fps ?: 0)
+            .putLong(KEY_DIAG_RENDER_FRAME_MS, renderer?.lastFrameDurationMs ?: 0L)
+            .putLong(KEY_DIAG_RENDER_MISSED, renderer?.missedFrameDeadlines ?: 0L)
+            .apply()
+
+        sendBroadcast(Intent(ACTION_DIAGNOSTICS).setPackage(packageName))
     }
 
     override fun onConnectionFailed(reason: String) {
@@ -375,6 +399,7 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_START = "io.github.mauriciogamedev.livestudio.stream.START"
         const val ACTION_STOP = "io.github.mauriciogamedev.livestudio.stream.STOP"
         const val ACTION_STATUS = "io.github.mauriciogamedev.livestudio.stream.STATUS"
+        const val ACTION_DIAGNOSTICS = "io.github.mauriciogamedev.livestudio.stream.DIAGNOSTICS"
         const val ACTION_TOGGLE_PRIVACY = "io.github.mauriciogamedev.livestudio.stream.TOGGLE_PRIVACY"
         const val ACTION_SET_PRIVACY_IMAGE = "io.github.mauriciogamedev.livestudio.stream.SET_PRIVACY_IMAGE"
         const val EXTRA_RESULT_CODE = "projection_result_code"
@@ -388,6 +413,17 @@ class LiveStreamService : Service(), ConnectChecker {
         const val EXTRA_MESSAGE = "message"
 
         const val STATUS_PREFERENCES = "live_studio_stream_status"
+        const val DIAGNOSTICS_PREFERENCES = "live_studio_stream_diagnostics"
+        const val KEY_DIAG_SEND_BITRATE_BPS = "send_bitrate_bps"
+        const val KEY_DIAG_QUEUE_BYTES = "queue_bytes"
+        const val KEY_DIAG_QUEUE_DELAY_MS = "queue_delay_ms"
+        const val KEY_DIAG_QUEUE_PERCENT = "queue_percent"
+        const val KEY_DIAG_THROUGHPUT = "throughput"
+        const val KEY_DIAG_DROPPED_VIDEO_FRAMES = "dropped_video_frames"
+        const val KEY_DIAG_DROPPED_AUDIO_FRAMES = "dropped_audio_frames"
+        const val KEY_DIAG_RENDER_FPS = "render_fps"
+        const val KEY_DIAG_RENDER_FRAME_MS = "render_frame_ms"
+        const val KEY_DIAG_RENDER_MISSED = "render_missed_deadlines"
         const val KEY_STATUS = "status"
         const val KEY_MESSAGE = "message"
         const val KEY_PRIVACY_SCREEN = "privacy_screen_enabled"
