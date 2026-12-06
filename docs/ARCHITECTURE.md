@@ -17,7 +17,7 @@ LiveStreamService obtains MediaProjection once per session and shares it with Au
 
 Web/chat snapshots are rendered at the same pixel viewport dimensions as the corresponding editor preview layer before being scaled into the 720 × 1280 output. This keeps responsive CSS layout and stored content zoom consistent across both renderers.
 
-The privacy control is available in the app's stream panel and as an action in the foreground notification. It replaces the complete outgoing frame with a neutral safe slate and swaps the active audio source for NoAudioSource. Restoring the scene creates a fresh microphone/mixed source; the RTMP session is not restarted.
+The privacy control is available in the app's stream panel and as an action in the foreground notification. It replaces the complete outgoing frame with either a user-selected image (FIT_CENTER, no crop, aspect ratio preserved) or the built-in safe slate, and swaps the active audio source for NoAudioSource. The image URI is stored locally with a persistable document-provider grant and can be updated during an active session. Restoring the scene creates a fresh microphone/mixed source; the RTMP session is not restarted.
 
 ## Explicit remaining gap
 
@@ -30,6 +30,10 @@ The scene compositor draws backgrounds, images, text, QR codes, Web/chat snapsho
 - The foreground service declares mediaProjection and microphone types.
 - Internal playback audio is subject to AudioPlaybackCapture eligibility and source-app policy.
 - The capture session remains distinct from the editor preview.
+
+## Planned radio-mode foundation
+
+Keep the radio player and mixer independent from MediaProjection and the game-capture source. The initial implementation should use user-selected local files through Android's document provider, a queue/playback controller, independent music and microphone gain, and now-playing metadata/artwork. For RTMP targets that require video, render the chosen artwork or radio scene through the same compositor while the audio pipeline carries the program mix. This is a roadmap item only; no radio player is included in 0.6.0.
 
 ## Next modules
 
