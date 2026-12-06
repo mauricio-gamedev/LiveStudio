@@ -28,7 +28,7 @@
 - Privacy screen can be toggled from the stream panel or the persistent foreground notification. It replaces the entire outgoing video with a neutral slate and changes the audio source to NoAudioSource; the RTMP session stays active. Disabling it restores a fresh mixed-audio or microphone source.
 - The user can choose, preview, replace or clear a custom privacy image. Its URI is stored locally with persistable read access and sent to the active service; the compositor displays the complete image in FIT_CENTER without cropping or stretching.
 - The 0.7.0 update retains the 0.6.0 package suffix `.preview.fixed` and the same dedicated persistent PKCS#12 signing key; it can update the installed 0.6.0 app in place. Push builds require three GitHub Actions secrets; PR builds do not receive the private key and their APKs are not valid update artifacts.
-- The 0.5.0 package remains installed separately. The new 0.6.0 package starts with its own local scenes/config; future 0.6.x updates will install over the same package without uninstalling.
+- The 0.5.0 package remains installed separately. The new 0.6.0 package starts with its own local scenes/config; future 0.7.x updates will install over the same package without uninstalling.
 - Initial publisher profile is 720 × 1280 at 30 FPS; internal game audio is attempted with microphone on Android 10+ and remains subject to each game's capture policy.
 
 ## Explicit limitations
@@ -40,7 +40,7 @@
 - Web/chat content is snapshotted periodically; DRM, secure video surfaces and some hardware-rendered content may not be available through View.draw.
 - The new privacy slate and audio mute path compile but still need physical S21 FE verification, including notification action behavior while a game is foregrounded.
 - Camera, local recording, chat provider authentication and audio meters are not implemented.
-- Radio mode is documented as a future separate audio pipeline; local playlist playback, mixing and now-playing artwork are not implemented in 0.6.0.
+- Radio mode is documented as a future separate audio pipeline; local playlist playback, mixing and now-playing artwork are not implemented in 0.7.0.
 - No physical S21 FE end-to-end Restream/TikTok test has been performed by this development run.
 
 ## Preview install identity
@@ -61,6 +61,6 @@ GitHub Actions is the build gate. Push builds require the persistent signing sec
 6. Verify the safe slate from the in-app button and from the foreground notification while the game is in front; confirm audio is muted and restored.
 7. Confirm the RTMP session remains connected during privacy toggles and that no scene layer is exposed while the slate is active.
 8. Confirm the custom privacy image persists after closing/reopening the app and survives a live session restart.
-9. Configure the GitHub Actions repository secrets and verify the 0.7.0 APK updates over 0.6.0 in place with the fixed signing certificate.
+9. Verify the 0.7.0 APK updates over 0.6.0 in place with the fixed signing certificate.
 10. Implement radio mode as a separate local-playlist and audio-mixing pipeline with now-playing artwork.
 11. Add camera, local recording, audio meters and chat provider authentication.
