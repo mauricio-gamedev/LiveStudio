@@ -11,9 +11,13 @@ Scene dimensions are normalized to the canvas. A portrait TikTok canvas is 9:16;
 
 ## Current capture and transport path
 
-MainActivity requests microphone permission and MediaProjection consent, then starts LiveStreamService with the one-time result token.
+MainActivity requests microphone permission and MediaProjection consent, then starts LiveStreamService with the one-time result token and the measured pixel dimensions of the editor canvas.
 
 LiveStreamService obtains MediaProjection once per session and shares it with AudioPlaybackCapture plus one landscape capture VirtualDisplay. SceneCompositor receives those frames through ImageReader and draws them only inside the selected CAPTURE layer. The completed scene is rendered into RootEncoder's NoVideoSource SurfaceTexture; the editor Activity is not used as an encoder source.
+
+Web/chat snapshots are rendered at the same pixel viewport dimensions as the corresponding editor preview layer before being scaled into the 720 × 1280 output. This keeps responsive CSS layout and stored content zoom consistent across both renderers.
+
+The privacy control is available in the app's stream panel and as an action in the foreground notification. It replaces the complete outgoing frame with a neutral safe slate and swaps the active audio source for NoAudioSource. Restoring the scene creates a fresh microphone/mixed source; the RTMP session is not restarted.
 
 ## Explicit remaining gap
 
@@ -32,4 +36,5 @@ The scene compositor draws backgrounds, images, text, QR codes, Web/chat snapsho
 1. Validate the compositor on the Galaxy S21 FE and confirm the TikTok/Restream output contains only scene content.
 2. Improve WebView snapshot fidelity and add dynamic scene updates while streaming.
 3. Add camera and independent audio controls / meters.
-4. Add chat providers, privacy scene and local recording.
+4. Improve WebView snapshot fidelity for protected or hardware-rendered web content.
+5. Add chat providers and local recording.

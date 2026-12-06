@@ -1,6 +1,7 @@
 package io.github.mauriciogamedev.livestudio.stream
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -14,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
+import com.pedro.encoder.input.sources.audio.NoAudioSource
 import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import io.github.mauriciogamedev.livestudio.data.SceneSnapshotCodec
@@ -28,6 +30,7 @@ class LiveStreamService : Service(), ConnectChecker {
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var sceneCompositor: SceneCompositor? = null
+    private var privacyScreenEnabled = false
     private var finished = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -37,6 +40,7 @@ class LiveStreamService : Service(), ConnectChecker {
         when (intent?.action) {
             ACTION_START -> startSession(intent)
             ACTION_STOP -> finishSession(STATUS_IDLE, "Transmissão parada.", stopProjection = true)
+            ACTION_TOGGLE_PRIVACY -> togglePrivacyScreen()
             else -> stopSelf()
         }
         return START_NOT_STICKY
@@ -45,6 +49,7 @@ class LiveStreamService : Service(), ConnectChecker {
     private fun startSession(intent: Intent) {
         if (stream != null) return
         finished = false
+        privacyScreenEnabled = false
         try {
             startForegroundForCapture()
             val credentials = StreamCredentialStore(this).load()
@@ -108,12 +113,16 @@ class LiveStreamService : Service(), ConnectChecker {
             publisher.getGlInterface().setIsPortrait(true)
             publishStatus(STATUS_CONNECTING, "Conectando ao servidor RTMP…")
             publisher.startStream(endpoint)
+            val defaultCanvasWidth = if (scene.portrait) config.width else config.height
+            val defaultCanvasHeight = if (scene.portrait) config.height else config.width
             val compositor = SceneCompositor(
                 applicationContext,
                 projection,
                 publisher.getSurfaceTexture(),
                 scene,
-                config
+                config,
+                intent.getIntExtra(EXTRA_CANVAS_WIDTH, defaultCanvasWidth),
+                intent.getIntExtra(EXTRA_CANVAS_HEIGHT, defaultCanvasHeight)
             )
             sceneCompositor = compositor
             compositor.start()
@@ -123,6 +132,48 @@ class LiveStreamService : Service(), ConnectChecker {
                 error.message?.takeIf { it.isNotBlank() } ?: "Não foi possível iniciar a transmissão.",
                 stopProjection = true
             )
+        }
+    }
+
+    private fun togglePrivacyScreen() {
+        val publisher = stream ?: return
+        val compositor = sceneCompositor ?: return
+        val projection = mediaProjection ?: return
+        if (!publisher.isStreaming) return
+
+        if (!privacyScreenEnabled) {
+            // Hide the outgoing picture first, then replace all captured audio with silence.
+            privacyScreenEnabled = true
+            compositor.setPrivacyScreenEnabled(true)
+            val audioMuted = runCatching {
+                publisher.changeAudioSource(NoAudioSource())
+            }.isSuccess
+            publishStatus(
+                STATUS_STREAMING,
+                if (audioMuted) {
+                    "Tela segura ativa • conteúdo oculto e áudio silenciado."
+                } else {
+                    "Tela segura visual ativa, mas não foi possível silenciar o áudio. Pare a live se precisar de privacidade total."
+                }
+            )
+        } else {
+            val audioRestored = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    publisher.changeAudioSource(MixAudioSource(projection))
+                } else {
+                    publisher.changeAudioSource(MicrophoneSource())
+                }
+            }.isSuccess
+            if (!audioRestored) {
+                publishStatus(
+                    STATUS_STREAMING,
+                    "A tela segura continua ativa. Não foi possível restaurar o áudio."
+                )
+                return
+            }
+            privacyScreenEnabled = false
+            compositor.setPrivacyScreenEnabled(false)
+            publishStatus(STATUS_STREAMING, "Cena restaurada • transmissão retomada.")
         }
     }
 
@@ -162,27 +213,36 @@ class LiveStreamService : Service(), ConnectChecker {
     }
 
     private fun buildNotification(message: String): Notification {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.presence_video_online)
-                .setContentTitle("Live Studio")
-                .setContentText(message)
-                .setOngoing(true)
-                .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setSmallIcon(android.R.drawable.presence_video_online)
-                .setContentTitle("Live Studio")
-                .setContentText(message)
-                .setOngoing(true)
-                .build()
         }
+        val privacyIntent = Intent(this, LiveStreamService::class.java).setAction(ACTION_TOGGLE_PRIVACY)
+        val privacyPendingIntent = PendingIntent.getService(
+            this,
+            PRIVACY_ACTION_REQUEST_CODE,
+            privacyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return builder
+            .setSmallIcon(android.R.drawable.presence_video_online)
+            .setContentTitle("Live Studio")
+            .setContentText(message)
+            .setOngoing(true)
+            .addAction(
+                android.R.drawable.ic_lock_lock,
+                if (privacyScreenEnabled) "Mostrar cena" else "Tela segura",
+                privacyPendingIntent
+            )
+            .build()
     }
 
     private fun finishSession(status: String, message: String, stopProjection: Boolean) {
         if (finished) return
         finished = true
+        privacyScreenEnabled = false
         sceneCompositor?.release()
         sceneCompositor = null
 
@@ -213,6 +273,7 @@ class LiveStreamService : Service(), ConnectChecker {
         getSharedPreferences(STATUS_PREFERENCES, MODE_PRIVATE).edit()
             .putString(KEY_STATUS, status)
             .putString(KEY_MESSAGE, message)
+            .putBoolean(KEY_PRIVACY_SCREEN, privacyScreenEnabled)
             .apply()
         sendBroadcast(
             Intent(ACTION_STATUS)
@@ -274,15 +335,19 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_START = "io.github.mauriciogamedev.livestudio.stream.START"
         const val ACTION_STOP = "io.github.mauriciogamedev.livestudio.stream.STOP"
         const val ACTION_STATUS = "io.github.mauriciogamedev.livestudio.stream.STATUS"
+        const val ACTION_TOGGLE_PRIVACY = "io.github.mauriciogamedev.livestudio.stream.TOGGLE_PRIVACY"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_result_data"
         const val EXTRA_SCENE_JSON = "scene_snapshot_json"
+        const val EXTRA_CANVAS_WIDTH = "editor_canvas_width_px"
+        const val EXTRA_CANVAS_HEIGHT = "editor_canvas_height_px"
         const val EXTRA_STATUS = "status"
         const val EXTRA_MESSAGE = "message"
 
         const val STATUS_PREFERENCES = "live_studio_stream_status"
         const val KEY_STATUS = "status"
         const val KEY_MESSAGE = "message"
+        const val KEY_PRIVACY_SCREEN = "privacy_screen_enabled"
         const val STATUS_IDLE = "IDLE"
         const val STATUS_PREPARING = "PREPARING"
         const val STATUS_CONNECTING = "CONNECTING"
@@ -291,5 +356,6 @@ class LiveStreamService : Service(), ConnectChecker {
 
         private const val CHANNEL_ID = "live_studio_stream"
         private const val NOTIFICATION_ID = 7312
+        private const val PRIVACY_ACTION_REQUEST_CODE = 7313
     }
 }

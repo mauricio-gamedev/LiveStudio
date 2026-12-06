@@ -44,8 +44,11 @@ class MainActivity : Activity() {
     private lateinit var scenesContainer: LinearLayout
     private var selectedLayerId: String? = null
     private var pendingStreamSceneJson: String? = null
+    private var pendingStreamCanvasWidthPx = 0
+    private var pendingStreamCanvasHeightPx = 0
     private lateinit var streamStatusText: TextView
     private lateinit var streamActionButton: TextView
+    private lateinit var privacyScreenButton: TextView
     private var streamReceiverRegistered = false
 
     private val streamStatusReceiver = object : BroadcastReceiver() {
@@ -280,8 +283,12 @@ class MainActivity : Activity() {
                     putExtra(LiveStreamService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(LiveStreamService.EXTRA_PROJECTION_DATA, data)
                     putExtra(LiveStreamService.EXTRA_SCENE_JSON, pendingStreamSceneJson)
+                    putExtra(LiveStreamService.EXTRA_CANVAS_WIDTH, pendingStreamCanvasWidthPx)
+                    putExtra(LiveStreamService.EXTRA_CANVAS_HEIGHT, pendingStreamCanvasHeightPx)
                 }
                 pendingStreamSceneJson = null
+                pendingStreamCanvasWidthPx = 0
+                pendingStreamCanvasHeightPx = 0
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(serviceIntent)
                 } else {
@@ -289,6 +296,8 @@ class MainActivity : Activity() {
                 }
             } else {
                 pendingStreamSceneJson = null
+                pendingStreamCanvasWidthPx = 0
+                pendingStreamCanvasHeightPx = 0
                 toast("Permissão de captura cancelada.")
             }
             return
@@ -665,6 +674,24 @@ class MainActivity : Activity() {
         }
         buttons.addView(streamActionButton, LinearLayout.LayoutParams(0, dp(44), 1f))
         box.addView(buttons, margins(top = 12))
+        privacyScreenButton = miniButton("ATIVAR TELA SEGURA") { onPrivacyScreenAction() }.apply {
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(73, 48, 59), 10)
+        }
+        box.addView(
+            privacyScreenButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply {
+                topMargin = dp(8)
+            }
+        )
+        box.addView(
+            label(
+                "Durante a live, a tela segura oculta toda a composição e silencia o áudio. O mesmo controle fica disponível na notificação da transmissão.",
+                10,
+                textSecondary
+            ),
+            margins(top = 7)
+        )
         box.addView(
             label(
                 "A captura do jogo fica limitada à camada 16:9. Em Android 10+, o áudio interno depende da política do jogo; o microfone é combinado quando autorizado.",
@@ -765,6 +792,11 @@ class MainActivity : Activity() {
         }
         saveDocument()
         pendingStreamSceneJson = SceneSnapshotCodec.encode(scene)
+        pendingStreamCanvasWidthPx = preview.width.takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val sceneRatio = if (scene.portrait) 16f / 9f else 9f / 16f
+        pendingStreamCanvasHeightPx = preview.height.takeIf { it > 0 }
+            ?: (pendingStreamCanvasWidthPx * sceneRatio).toInt().coerceAtLeast(1)
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
     }
@@ -784,6 +816,16 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun onPrivacyScreenAction() {
+        val preferences = getSharedPreferences(LiveStreamService.STATUS_PREFERENCES, MODE_PRIVATE)
+        val state = preferences.getString(LiveStreamService.KEY_STATUS, LiveStreamService.STATUS_IDLE)
+        if (state != LiveStreamService.STATUS_STREAMING) {
+            toast("A tela segura fica disponível depois que a live estiver conectada.")
+            return
+        }
+        startService(Intent(this, LiveStreamService::class.java).setAction(LiveStreamService.ACTION_TOGGLE_PRIVACY))
+    }
+
     private fun updateStreamPanel() {
         if (!::streamStatusText.isInitialized || !::streamActionButton.isInitialized) return
         val preferences = getSharedPreferences(LiveStreamService.STATUS_PREFERENCES, MODE_PRIVATE)
@@ -796,6 +838,17 @@ class MainActivity : Activity() {
         streamActionButton.text = if (active) "PARAR LIVE" else "INICIAR LIVE"
         streamActionButton.setTextColor(if (active) Color.WHITE else Color.rgb(11, 33, 29))
         streamActionButton.background = rounded(if (active) Color.rgb(184, 75, 82) else accent, 10)
+        if (::privacyScreenButton.isInitialized) {
+            val privacyEnabled = preferences.getBoolean(LiveStreamService.KEY_PRIVACY_SCREEN, false)
+            val canTogglePrivacy = state == LiveStreamService.STATUS_STREAMING
+            privacyScreenButton.text = if (privacyEnabled) "DESATIVAR TELA SEGURA" else "ATIVAR TELA SEGURA"
+            privacyScreenButton.isEnabled = canTogglePrivacy
+            privacyScreenButton.alpha = if (canTogglePrivacy) 1f else 0.45f
+            privacyScreenButton.background = rounded(
+                if (privacyEnabled) Color.rgb(132, 55, 68) else Color.rgb(73, 48, 59),
+                10
+            )
+        }
     }
 
     private fun saveDocument() = repository.save(document)

@@ -50,7 +50,9 @@ class SceneCompositor(
     private val projection: MediaProjection,
     private val encoderTexture: android.graphics.SurfaceTexture,
     private val scene: Scene,
-    private val config: StreamConfig
+    private val config: StreamConfig,
+    private val editorCanvasWidthPx: Int,
+    private val editorCanvasHeightPx: Int
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var renderThread: HandlerThread? = null
@@ -59,6 +61,7 @@ class SceneCompositor(
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     @Volatile private var running = false
+    @Volatile private var privacyScreenEnabled = false
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val capturePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -96,6 +99,14 @@ class SceneCompositor(
             if (!running) return
             refreshWebSnapshots()
             mainHandler.postDelayed(this, WEB_REFRESH_INTERVAL_MS)
+        }
+    }
+
+    /** Immediately replaces the outgoing scene with a neutral privacy slate. */
+    fun setPrivacyScreenEnabled(enabled: Boolean) {
+        privacyScreenEnabled = enabled
+        renderHandler?.post {
+            if (running) renderFrame()
         }
     }
 
@@ -194,13 +205,19 @@ class SceneCompositor(
     }
 
     private fun prepareWebSources() {
+        // Match the exact pixel viewport used by ScenePreviewView. Rendering the
+        // stream WebView at only 720x1280 made its CSS viewport smaller than the
+        // editor's, so fixed-size web content looked over-zoomed on the live.
+        val designWidth = if (scene.portrait) 720 else 1280
+        val designHeight = if (scene.portrait) 1280 else 720
+        val viewportWidth = editorCanvasWidthPx.takeIf { it > 0 } ?: designWidth
+        val viewportHeight = editorCanvasHeightPx.takeIf { it > 0 } ?: designHeight
+
         scene.layers.filter {
             it.visible && (it.kind == LayerKind.WEB || it.kind == LayerKind.CHAT) && it.content.isNotBlank()
         }.forEach { layer ->
-            val designWidth = if (scene.portrait) 720 else 1280
-            val designHeight = if (scene.portrait) 1280 else 720
-            val width = (designWidth * layer.width).roundToInt().coerceIn(64, designWidth)
-            val height = (designHeight * layer.height).roundToInt().coerceIn(48, designHeight)
+            val width = (viewportWidth * layer.width).roundToInt().coerceIn(64, viewportWidth.coerceAtLeast(64))
+            val height = (viewportHeight * layer.height).roundToInt().coerceIn(48, viewportHeight.coerceAtLeast(48))
             val view = WebView(context).apply {
                 setBackgroundColor(Color.TRANSPARENT)
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
@@ -208,7 +225,7 @@ class SceneCompositor(
                 settings.domStorageEnabled = true
                 settings.javaScriptCanOpenWindowsAutomatically = false
                 settings.setSupportZoom(true)
-                setInitialScale((layer.contentZoom * 100f).roundToInt())
+                setInitialScale((layer.contentZoom.coerceIn(0.5f, 3f) * 100f).roundToInt())
                 webViewClient = WebViewClient()
                 webChromeClient = WebChromeClient()
                 measure(
@@ -274,48 +291,88 @@ class SceneCompositor(
 
     private fun renderFrame() {
         synchronized(renderLock) {
-        val surface = outputSurface ?: return
-        val canvas = try {
-            surface.lockCanvas(null)
-        } catch (_: Exception) {
-            return
-        }
-        try {
-            canvas.drawColor(Color.BLACK)
-            val outputWidth = canvas.width.toFloat()
-            val outputHeight = canvas.height.toFloat()
-            val designWidth = if (scene.portrait) 720f else 1280f
-            val designHeight = if (scene.portrait) 1280f else 720f
-            val sceneAspect = designWidth / designHeight
-            val outputAspect = outputWidth / outputHeight
-            val sceneRenderWidth = if (sceneAspect > outputAspect) outputWidth else outputHeight * sceneAspect
-            val sceneRenderHeight = if (sceneAspect > outputAspect) outputWidth / sceneAspect else outputHeight
-            val offsetX = (outputWidth - sceneRenderWidth) / 2f
-            val offsetY = (outputHeight - sceneRenderHeight) / 2f
-            canvas.save()
-            canvas.translate(offsetX, offsetY)
-            canvas.scale(sceneRenderWidth / designWidth, sceneRenderHeight / designHeight)
-            scene.layers.filter { it.visible }.forEach { layer ->
-                val destination = layerRect(layer, designWidth, designHeight)
-                when (layer.kind) {
-                    LayerKind.IMAGE -> staticBitmaps[layer.id]?.let {
-                        drawImage(canvas, it, destination, layer.fillsCanvas)
-                    }
-                    LayerKind.CAPTURE -> drawCapture(canvas, destination)
-                    LayerKind.TEXT -> drawText(canvas, layer, destination)
-                    LayerKind.QR -> staticBitmaps[layer.id]?.let {
-                        drawImage(canvas, it, destination, centerCrop = false)
-                    }
-                    LayerKind.WEB, LayerKind.CHAT -> drawWeb(canvas, layer, destination)
-                }
+            val surface = outputSurface ?: return
+            val canvas = try {
+                surface.lockCanvas(null)
+            } catch (_: Exception) {
+                return
             }
-            canvas.restore()
-        } catch (_: Exception) {
-            // Keep the encoder alive if one layer has invalid content or dimensions.
-        } finally {
-            runCatching { surface.unlockCanvasAndPost(canvas) }
+            try {
+                val outputWidth = canvas.width.toFloat()
+                val outputHeight = canvas.height.toFloat()
+                if (privacyScreenEnabled) {
+                    drawPrivacyScreen(canvas, outputWidth, outputHeight)
+                } else {
+                    canvas.drawColor(Color.BLACK)
+                    val designWidth = if (scene.portrait) 720f else 1280f
+                    val designHeight = if (scene.portrait) 1280f else 720f
+                    val sceneAspect = designWidth / designHeight
+                    val outputAspect = outputWidth / outputHeight
+                    val sceneRenderWidth = if (sceneAspect > outputAspect) outputWidth else outputHeight * sceneAspect
+                    val sceneRenderHeight = if (sceneAspect > outputAspect) outputWidth / sceneAspect else outputHeight
+                    val offsetX = (outputWidth - sceneRenderWidth) / 2f
+                    val offsetY = (outputHeight - sceneRenderHeight) / 2f
+                    canvas.save()
+                    canvas.translate(offsetX, offsetY)
+                    canvas.scale(sceneRenderWidth / designWidth, sceneRenderHeight / designHeight)
+                    scene.layers.filter { it.visible }.forEach { layer ->
+                        val destination = layerRect(layer, designWidth, designHeight)
+                        when (layer.kind) {
+                            LayerKind.IMAGE -> staticBitmaps[layer.id]?.let {
+                                drawImage(canvas, it, destination, layer.fillsCanvas)
+                            }
+                            LayerKind.CAPTURE -> drawCapture(canvas, destination)
+                            LayerKind.TEXT -> drawText(canvas, layer, destination)
+                            LayerKind.QR -> staticBitmaps[layer.id]?.let {
+                                drawImage(canvas, it, destination, centerCrop = false)
+                            }
+                            LayerKind.WEB, LayerKind.CHAT -> drawWeb(canvas, layer, destination)
+                        }
+                    }
+                    canvas.restore()
+                }
+            } catch (_: Exception) {
+                // Keep the encoder alive if one layer has invalid content or dimensions.
+            } finally {
+                runCatching { surface.unlockCanvasAndPost(canvas) }
+            }
         }
+    }
+
+    private fun drawPrivacyScreen(canvas: Canvas, width: Float, height: Float) {
+        canvas.drawColor(Color.rgb(8, 13, 21))
+        val centerX = width / 2f
+        val centerY = height / 2f
+        val unit = min(width / 720f, height / 1280f)
+        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(19, 29, 43) }
+        val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(112, 225, 181)
+            textAlign = Paint.Align.CENTER
+            textSize = 18f * unit
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = 34f * unit
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+        val subtitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(165, 179, 197)
+            textAlign = Paint.Align.CENTER
+            textSize = 18f * unit
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        val cardBounds = RectF(
+            width * 0.09f,
+            centerY - 112f * unit,
+            width * 0.91f,
+            centerY + 112f * unit
+        )
+        canvas.drawRoundRect(cardBounds, 22f * unit, 22f * unit, card)
+        canvas.drawText("LIVE STUDIO", centerX, centerY - 58f * unit, brand)
+        canvas.drawText("TELA SEGURA ATIVA", centerX, centerY + 8f * unit, title)
+        canvas.drawText("Seu conteúdo está oculto", centerX, centerY + 56f * unit, subtitle)
     }
 
     private fun layerRect(layer: SceneLayer, designWidth: Float, designHeight: Float): RectF {

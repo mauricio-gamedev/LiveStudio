@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.4.0
+## Estado atual — 0.5.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -19,6 +19,8 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Credenciais criptografadas com AES-GCM e chave não exportável do Android Keystore.
 - Serviço de primeiro plano com MediaProjection e áudio interno/microfone conforme permissões e políticas Android.
 - Compositor independente em 720 × 1280: a captura do jogo aparece somente dentro da camada CAPTURE 16:9; fundo, imagens, texto, QR e snapshots Web/chat seguem a ordem das camadas. A interface do Live Studio não é usada como fonte do encoder.
+- Web/chat usam a mesma dimensão de viewport em pixels da prévia do editor antes de serem reduzidos para o canvas final, mantendo o zoom e o layout CSS mais próximos entre editor e transmissão.
+- Modo Tela Segura acionável pelo editor ou pela notificação persistente: substitui todas as camadas por uma tela neutra e troca a fonte de áudio por NoAudioSource enquanto estiver ativo. A transmissão RTMP continua conectada.
 - Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
 
 ## Limites importantes desta versão
@@ -37,7 +39,7 @@ Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlayb
 
 ## Build
 
-O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.composite` e o nome "Live Studio Preview • Compositor". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais das prévias anteriores permanecem preservados nelas. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
+O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.privacy` e o nome "Live Studio Preview • Privacidade". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais das prévias anteriores permanecem preservados nelas. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
 
 O workflow .github/workflows/bootstrap-source.yml compila :app:assembleDebug e publica o APK como artefato do GitHub Actions.
 
