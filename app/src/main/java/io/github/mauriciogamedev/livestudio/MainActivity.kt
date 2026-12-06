@@ -18,7 +18,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.InputType
+import android.text.InputType
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
