@@ -52,7 +52,8 @@ class SceneCompositor(
     private val scene: Scene,
     private val config: StreamConfig,
     private val editorCanvasWidthPx: Int,
-    private val editorCanvasHeightPx: Int
+    private val editorCanvasHeightPx: Int,
+    private val initialPrivacyImageUri: String?
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var renderThread: HandlerThread? = null
@@ -62,6 +63,8 @@ class SceneCompositor(
     private var virtualDisplay: VirtualDisplay? = null
     @Volatile private var running = false
     @Volatile private var privacyScreenEnabled = false
+    private var privacyImageUri: String? = initialPrivacyImageUri
+    private var privacyImageBitmap: Bitmap? = null
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val capturePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -102,6 +105,19 @@ class SceneCompositor(
         }
     }
 
+    /** Load or clear a user-selected privacy image without restarting RTMP. */
+    fun setPrivacyImageUri(uri: String?) {
+        privacyImageUri = uri
+        renderHandler?.post {
+            if (!running) return@post
+            val replacement = uri?.let(::decodeImage)
+            val previous = privacyImageBitmap
+            privacyImageBitmap = replacement
+            if (previous !== replacement && previous != null && !previous.isRecycled) previous.recycle()
+            if (privacyScreenEnabled) renderFrame()
+        }
+    }
+
     /** Immediately replaces the outgoing scene with a neutral privacy slate. */
     fun setPrivacyScreenEnabled(enabled: Boolean) {
         privacyScreenEnabled = enabled
@@ -121,6 +137,7 @@ class SceneCompositor(
 
         prepareStaticSources()
         prepareWebSources()
+        privacyImageBitmap = privacyImageUri?.let(::decodeImage)
 
         renderThread = HandlerThread("LiveStudioSceneRenderer").also { it.start() }
         renderHandler = Handler(renderThread!!.looper)
@@ -341,6 +358,13 @@ class SceneCompositor(
 
     private fun drawPrivacyScreen(canvas: Canvas, width: Float, height: Float) {
         canvas.drawColor(Color.rgb(8, 13, 21))
+        val customImage = privacyImageBitmap
+        if (customImage != null && !customImage.isRecycled) {
+            // Preserve the complete selected image. A landscape banner is letterboxed,
+            // not cropped or stretched to fill the portrait live canvas.
+            drawImage(canvas, customImage, RectF(0f, 0f, width, height), centerCrop = false)
+            return
+        }
         val centerX = width / 2f
         val centerY = height / 2f
         val unit = min(width / 720f, height / 1280f)
@@ -485,6 +509,8 @@ class SceneCompositor(
 
             runCatching { outputSurface?.release() }
             outputSurface = null
+            privacyImageBitmap?.let { if (!it.isRecycled) it.recycle() }
+            privacyImageBitmap = null
 
             synchronized(captureLock) {
                 captureBitmap?.let { if (!it.isRecycled) it.recycle() }
