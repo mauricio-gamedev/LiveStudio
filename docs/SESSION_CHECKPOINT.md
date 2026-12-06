@@ -33,7 +33,7 @@
 - Privacy screen can be toggled from the stream panel or the persistent foreground notification. It replaces the entire outgoing video with a neutral slate and changes the audio source to NoAudioSource; the RTMP session stays active. Disabling it restores a fresh mixed-audio or microphone source.
 - The user can choose, preview, replace or clear a custom privacy image. Its URI is stored locally with persistable read access and sent to the active service; the compositor displays the complete image in FIT_CENTER without cropping or stretching.
 - The 0.8.0 update retains the 0.6.0 package suffix `.preview.fixed` and the same dedicated persistent PKCS#12 signing key; it can update the installed 0.6.0 app in place. Push builds require three GitHub Actions secrets; PR builds do not receive the private key and their APKs are not valid update artifacts.
-- The 0.5.0 package remains installed separately. The new 0.6.0 package starts with its own local scenes/config; future 0.7.x updates will install over the same package without uninstalling.
+- The 0.5.0 package remains installed separately. The new 0.6.0 package starts with its own local scenes/config; future 0.8.x updates will install over the same package without uninstalling.
 - Initial publisher profile is 720 × 1280 at 30 FPS; internal game audio is attempted with microphone on Android 10+ and remains subject to each game's capture policy.
 
 ## Explicit limitations
