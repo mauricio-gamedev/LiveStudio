@@ -99,6 +99,7 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload debug APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: LiveStudio-0.8.0-preview
