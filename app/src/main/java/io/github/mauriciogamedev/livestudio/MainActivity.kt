@@ -778,8 +778,18 @@ class MainActivity : Activity() {
             showStreamConfigDialog()
             return
         }
+        val missingPermissions = mutableListOf<String>()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_PERMISSION)
+            missingPermissions.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (missingPermissions.isNotEmpty()) {
+            requestPermissions(missingPermissions.toTypedArray(), REQUEST_AUDIO_PERMISSION)
         } else {
             requestScreenCaptureConsent()
         }
@@ -808,10 +818,16 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO_PERMISSION) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                requestScreenCaptureConsent()
-            } else {
+            val audioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val notificationsGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!audioGranted) {
                 toast("O microfone é necessário para combinar sua voz com a transmissão.")
+            } else {
+                if (!notificationsGranted) {
+                    toast("Notificações recusadas. A tela segura continuará disponível pelo painel do Live Studio.")
+                }
+                requestScreenCaptureConsent()
             }
         }
     }
