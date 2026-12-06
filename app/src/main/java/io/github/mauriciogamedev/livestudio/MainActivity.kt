@@ -175,7 +175,7 @@ class MainActivity : Activity() {
         brand.addView(label("LIVE STUDIO", 20, textPrimary, bold = true))
         brand.addView(label("ESTÚDIO DE TRANSMISSÃO MOBILE", 9, textSecondary, bold = true), margins(top = 2))
         row.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chip("VERSÃO 0.5", null, highlighted = true))
+        row.addView(chip("VERSÃO 0.6", null, highlighted = true))
         return row
     }
 
