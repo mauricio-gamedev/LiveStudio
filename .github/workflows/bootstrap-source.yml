@@ -70,7 +70,7 @@ jobs:
           gradle-version: "9.5.0"
 
       - name: Prepare persistent preview signing key
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         env:
           LIVE_STUDIO_KEYSTORE_BASE64: ${{ secrets.LIVE_STUDIO_KEYSTORE_BASE64 }}
           LIVE_STUDIO_KEYSTORE_PASSWORD: ${{ secrets.LIVE_STUDIO_KEYSTORE_PASSWORD }}
