@@ -165,7 +165,7 @@ class MainActivity : Activity() {
         brand.addView(label("LIVE STUDIO", 20, textPrimary, bold = true))
         brand.addView(label("ESTÚDIO DE TRANSMISSÃO MOBILE", 9, textSecondary, bold = true), margins(top = 2))
         row.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chip("VERSÃO 0.2", null, highlighted = true))
+        row.addView(chip("VERSÃO 0.3", null, highlighted = true))
         return row
     }
 
@@ -179,6 +179,7 @@ class MainActivity : Activity() {
             "WEB" to { promptForContent(LayerKind.WEB) },
             "TEXTO" to { promptForContent(LayerKind.TEXT) },
             "IMAGEM" to { pickImage() },
+            "FUNDO" to { pickImage(asBackground = true) },
             "QR CODE" to { promptForContent(LayerKind.QR) },
             "CAPTURA" to { addCaptureLayer() },
             "CHAT" to { promptForContent(LayerKind.CHAT) }
@@ -255,13 +256,16 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun pickImage() {
+    private fun pickImage(asBackground: Boolean = false) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        startActivityForResult(intent, REQUEST_IMAGE)
+        startActivityForResult(
+            intent,
+            if (asBackground) REQUEST_BACKGROUND_IMAGE else REQUEST_IMAGE
+        )
     }
 
     @Deprecated("The simple picker callback is retained for broad Android compatibility in this starter.")
@@ -284,12 +288,15 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (requestCode == REQUEST_IMAGE && resultCode == RESULT_OK) {
+        if (
+            (requestCode == REQUEST_IMAGE || requestCode == REQUEST_BACKGROUND_IMAGE) &&
+            resultCode == RESULT_OK
+        ) {
             val uri = data?.data ?: return
             runCatching {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            addLayer(SceneLayer(name = "Imagem", kind = LayerKind.IMAGE, content = uri.toString(), width = 0.45f, height = 0.34f))
+            addImageLayer(uri, asBackground = requestCode == REQUEST_BACKGROUND_IMAGE)
         }
     }
 
@@ -316,6 +323,30 @@ class MainActivity : Activity() {
         saveDocument()
         refreshEditor()
     }
+
+    private fun addImageLayer(uri: Uri, asBackground: Boolean) {
+        val scene = document.selectedScene() ?: return
+        val layer = SceneLayer(
+            name = if (asBackground) "Plano de fundo" else "Imagem",
+            kind = LayerKind.IMAGE,
+            content = uri.toString(),
+            centerX = 0.5f,
+            centerY = 0.5f,
+            width = if (asBackground) 1f else 0.45f,
+            height = if (asBackground) 1f else 0.34f,
+            fillsCanvas = asBackground
+        )
+        if (asBackground) {
+            scene.layers.add(0, layer)
+        } else {
+            scene.layers.add(layer)
+        }
+        selectedLayerId = layer.id
+        saveDocument()
+        refreshEditor()
+        toast(if (asBackground) "Plano de fundo aplicado em toda a cena." else "Imagem adicionada como camada.")
+    }
+
 
     private fun setSceneAspect(portrait: Boolean) {
         val scene = document.selectedScene() ?: return
@@ -431,6 +462,47 @@ class MainActivity : Activity() {
         actionsPanel.addView(label("CAMADA SELECIONADA", 9, accent, bold = true))
         actionsPanel.addView(label(selected.name, 12, textPrimary, bold = true), margins(top = 3, bottom = 8))
 
+        val centerButton = miniButton(
+            if (selected.kind == LayerKind.CAPTURE) "CENTRALIZAR CAPTURA" else "CENTRALIZAR CAMADA"
+        ) { centerSelectedLayer() }.apply { textSize = 10f }
+        actionsPanel.addView(
+            centerButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+        )
+
+        if (selected.kind == LayerKind.IMAGE) {
+            val imageSizeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            imageSizeRow.addView(
+                label("TAMANHO DA IMAGEM", 10, textSecondary, bold = true),
+                LinearLayout.LayoutParams(0, dp(40), 1f)
+            )
+            imageSizeRow.addView(miniButton("−") { adjustSelectedLayerSize(0.9f) }, margins(end = 5))
+            imageSizeRow.addView(miniButton("+") { adjustSelectedLayerSize(1.1f) }, margins(end = 5))
+            actionsPanel.addView(imageSizeRow, margins(top = 7))
+            actionsPanel.addView(
+                miniButton(if (selected.fillsCanvas) "ATUALIZAR FUNDO DA CENA" else "USAR COMO PLANO DE FUNDO") {
+                    setSelectedImageAsBackground()
+                }.apply { textSize = 9f },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                    topMargin = dp(6)
+                }
+            )
+            actionsPanel.addView(
+                label(
+                    if (selected.fillsCanvas)
+                        "Imagem em preenchimento total. Reduza o tamanho para transformá-la em uma sobreposição."
+                    else
+                        "Use a alça verde ou os botões para redimensionar. O fundo preenche a cena sem deformar a imagem.",
+                    10,
+                    textSecondary
+                ),
+                margins(top = 4)
+            )
+        }
+
         if (selected.kind == LayerKind.WEB || selected.kind == LayerKind.CHAT) {
             val zoomRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -470,6 +542,43 @@ class MainActivity : Activity() {
             actionsPanel.addView(orderRow, margins(top = 8))
         }
         layersContainer.addView(actionsPanel, margins(top = 4))
+    }
+
+    private fun centerSelectedLayer() {
+        val layer = document.selectedScene()?.layers?.firstOrNull { it.id == selectedLayerId } ?: return
+        layer.centerX = 0.5f
+        layer.centerY = 0.5f
+        saveDocument()
+        refreshEditor()
+        toast(if (layer.kind == LayerKind.CAPTURE) "Captura centralizada." else "Camada centralizada.")
+    }
+
+    private fun adjustSelectedLayerSize(factor: Float) {
+        val layer = document.selectedScene()?.layers?.firstOrNull { it.id == selectedLayerId } ?: return
+        val minScale = maxOf(0.08f / layer.width, 0.05f / layer.height)
+        val maxScale = minOf(1f / layer.width, 1f / layer.height)
+        val scale = factor.coerceIn(minScale, maxScale)
+        layer.width = (layer.width * scale).coerceIn(0.08f, 1f)
+        layer.height = (layer.height * scale).coerceIn(0.05f, 1f)
+        layer.centerX = layer.centerX.coerceIn(layer.width / 2f, 1f - layer.width / 2f)
+        layer.centerY = layer.centerY.coerceIn(layer.height / 2f, 1f - layer.height / 2f)
+        saveDocument()
+        refreshEditor()
+    }
+
+    private fun setSelectedImageAsBackground() {
+        val layers = document.selectedScene()?.layers ?: return
+        val layer = layers.firstOrNull { it.id == selectedLayerId && it.kind == LayerKind.IMAGE } ?: return
+        layer.fillsCanvas = true
+        layer.width = 1f
+        layer.height = 1f
+        layer.centerX = 0.5f
+        layer.centerY = 0.5f
+        val currentIndex = layers.indexOfFirst { it.id == layer.id }
+        if (currentIndex > 0) layers.add(0, layers.removeAt(currentIndex))
+        saveDocument()
+        refreshEditor()
+        toast("Imagem ajustada para cobrir a cena e enviada para o fundo.")
     }
 
     private fun adjustSelectedContentZoom(delta: Float) {
@@ -735,6 +844,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_IMAGE = 4102
+        private const val REQUEST_BACKGROUND_IMAGE = 4105
         private const val REQUEST_SCREEN_CAPTURE = 4103
         private const val REQUEST_AUDIO_PERMISSION = 4104
     }

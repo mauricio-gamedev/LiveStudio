@@ -37,7 +37,8 @@ class SceneRepository(context: Context) {
                             height = layerJson.optDouble("height", 0.22).toFloat(),
                             visible = layerJson.optBoolean("visible", true),
                             locked = layerJson.optBoolean("locked", false),
-                            contentZoom = layerJson.optDouble("contentZoom", 1.0).toFloat().coerceIn(0.5f, 3.0f)
+                            contentZoom = layerJson.optDouble("contentZoom", 1.0).toFloat().coerceIn(0.5f, 3.0f),
+                            fillsCanvas = layerJson.optBoolean("fillsCanvas", false)
                         )
                     if (
                         layer.kind == LayerKind.CAPTURE &&
@@ -59,7 +60,7 @@ class SceneRepository(context: Context) {
 
     fun save(document: StudioDocument) {
         val root = JSONObject()
-        root.put("documentVersion", 3)
+        root.put("documentVersion", 4)
         root.put("selectedSceneId", document.selectedSceneId)
         val sceneArray = JSONArray()
         document.scenes.forEach { scene ->
@@ -82,6 +83,7 @@ class SceneRepository(context: Context) {
                         .put("visible", layer.visible)
                         .put("locked", layer.locked)
                         .put("contentZoom", layer.contentZoom.coerceIn(0.5f, 3.0f))
+                        .put("fillsCanvas", layer.fillsCanvas)
                 )
             }
             sceneJson.put("layers", layerArray)

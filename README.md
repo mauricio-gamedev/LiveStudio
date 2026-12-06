@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.2.0
+## Estado atual — 0.3.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -10,6 +10,9 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Movimentação com um dedo e redimensionamento por alça visível no canto inferior direito, preservando a proporção e mantendo a camada dentro do canvas.
 - Zoom independente do conteúdo de páginas Web/chat: botões de aproximação/redução e gesto de pinça, sem alterar largura, altura ou posição da camada.
 - Pilha de composição explícita: lista do topo (frente) para o fundo, reordenação por posição e ações para trazer uma camada à frente ou enviar ao fundo.
+- Centralização horizontal e vertical da camada selecionada, com comando dedicado para captura 16:9.
+- Importação de plano de fundo em preenchimento total (CENTER_CROP, sem deformar a imagem), enviado automaticamente para trás das outras camadas.
+- Imagens sobrepostas mantêm modo de ajuste proporcional e podem ser redimensionadas pela alça ou por controles de tamanho.
 - Texto, WebView, imagem, QR Code e marcador de captura/chat.
 - Persistência local e migração dos marcadores antigos para a nova geometria.
 - Configuração RTMP/RTMPS com URL do servidor e chave separadas.
@@ -33,7 +36,7 @@ Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlayb
 
 ## Build
 
-O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.zoomlayers` e o nome "Live Studio Preview • Zoom". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais da prévia anterior permanecem preservados nela. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
+O APK debug desta expansão usa o identificador `io.github.mauriciogamedev.livestudio.preview.centerbg` e o nome "Live Studio Preview • Center & Background". Ele pode ser instalado ao lado das prévias anteriores sem desinstalá-las. Esta instalação começa com um espaço de cenas próprio; os dados locais das prévias anteriores permanecem preservados nelas. O pacote de produção continua reservado como `io.github.mauriciogamedev.livestudio`.
 
 O workflow .github/workflows/bootstrap-source.yml compila :app:assembleDebug e publica o APK como artefato do GitHub Actions.
 

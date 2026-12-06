@@ -190,8 +190,13 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                 if (address.isNotEmpty()) loadUrl(normalizeUrl(address))
             }
             LayerKind.IMAGE -> ImageView(context).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(Color.argb(65, 0, 0, 0))
+                scaleType = if (layer.fillsCanvas) {
+                    ImageView.ScaleType.CENTER_CROP
+                } else {
+                    ImageView.ScaleType.FIT_CENTER
+                }
+                setBackgroundColor(Color.TRANSPARENT)
+                adjustViewBounds = false
                 runCatching { setImageURI(Uri.parse(layer.content)) }
             }
             LayerKind.QR -> ImageView(context).apply {
@@ -215,8 +220,8 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
         val safeWidth = canvasWidth.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val safeHeight = canvasHeight.takeIf { it > 0 }
             ?: (safeWidth * if (scene?.portrait == true) 16f / 9f else 9f / 16f).roundToInt()
-        val widthPx = (safeWidth * layer.width.coerceIn(0.08f, 0.98f)).roundToInt().coerceIn(1, safeWidth)
-        val heightPx = (safeHeight * layer.height.coerceIn(0.05f, 0.92f)).roundToInt().coerceIn(1, safeHeight)
+        val widthPx = (safeWidth * layer.width.coerceIn(0.08f, 1.0f)).roundToInt().coerceIn(1, safeWidth)
+        val heightPx = (safeHeight * layer.height.coerceIn(0.05f, 1.0f)).roundToInt().coerceIn(1, safeHeight)
         val left = (safeWidth * layer.centerX - widthPx / 2f).roundToInt().coerceIn(0, safeWidth - widthPx)
         val top = (safeHeight * layer.centerY - heightPx / 2f).roundToInt().coerceIn(0, safeHeight - heightPx)
         return LayoutParams(widthPx, heightPx).apply {
@@ -321,7 +326,7 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                                 val useWidth = abs(dx) / startWidthPx >= abs(dy) / startHeightPx
                                 val requested = if (useWidth) scaleX else scaleY
                                 val minScale = max(0.08f / startWidth, 0.05f / startHeight)
-                                val maxScale = min(0.98f / startWidth, 0.92f / startHeight)
+                                val maxScale = min(1.0f / startWidth, 1.0f / startHeight)
                                 resizeScale = requested.coerceIn(minScale, maxScale)
                                 container.scaleX = resizeScale
                                 container.scaleY = resizeScale
@@ -343,8 +348,8 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                                 .coerceIn(layer.height / 2f, 1f - layer.height / 2f)
                         }
                         GestureMode.RESIZE -> {
-                            layer.width = (startWidth * resizeScale).coerceIn(0.08f, 0.98f)
-                            layer.height = (startHeight * resizeScale).coerceIn(0.05f, 0.92f)
+                            layer.width = (startWidth * resizeScale).coerceIn(0.08f, 1.0f)
+                            layer.height = (startHeight * resizeScale).coerceIn(0.05f, 1.0f)
                             layer.centerX = layer.centerX.coerceIn(layer.width / 2f, 1f - layer.width / 2f)
                             layer.centerY = layer.centerY.coerceIn(layer.height / 2f, 1f - layer.height / 2f)
                         }
@@ -427,6 +432,7 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
         init {
             isClickable = true
             isFocusable = true
+            contentDescription = "Arraste para mover; use a alça inferior direita para redimensionar"
         }
 
         fun setSelection(selected: Boolean, locked: Boolean) {
@@ -437,7 +443,7 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
 
         fun hitResizeHandle(x: Float, y: Float): Boolean {
             if (!selected || locked) return false
-            val hitSize = 52f * density
+            val hitSize = 68f * density
             return x >= width - hitSize && y >= height - hitSize
         }
 

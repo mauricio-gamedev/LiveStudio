@@ -22,7 +22,8 @@ data class SceneLayer(
     var height: Float = 0.22f,
     var visible: Boolean = true,
     var locked: Boolean = false,
-    var contentZoom: Float = 1f
+    var contentZoom: Float = 1f,
+    var fillsCanvas: Boolean = false
 )
 
 data class Scene(
