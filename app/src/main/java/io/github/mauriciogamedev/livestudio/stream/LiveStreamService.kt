@@ -41,6 +41,7 @@ class LiveStreamService : Service(), ConnectChecker {
             ACTION_START -> startSession(intent)
             ACTION_STOP -> finishSession(STATUS_IDLE, "Transmissão parada.", stopProjection = true)
             ACTION_TOGGLE_PRIVACY -> togglePrivacyScreen()
+            ACTION_SET_PRIVACY_IMAGE -> updatePrivacyScreenImage(intent)
             else -> stopSelf()
         }
         return START_NOT_STICKY
@@ -122,7 +123,8 @@ class LiveStreamService : Service(), ConnectChecker {
                 scene,
                 config,
                 intent.getIntExtra(EXTRA_CANVAS_WIDTH, defaultCanvasWidth),
-                intent.getIntExtra(EXTRA_CANVAS_HEIGHT, defaultCanvasHeight)
+                intent.getIntExtra(EXTRA_CANVAS_HEIGHT, defaultCanvasHeight),
+                PrivacyScreenImageStore(this).load()
             )
             sceneCompositor = compositor
             compositor.start()
@@ -133,6 +135,12 @@ class LiveStreamService : Service(), ConnectChecker {
                 stopProjection = true
             )
         }
+    }
+
+    private fun updatePrivacyScreenImage(intent: Intent) {
+        val compositor = sceneCompositor ?: return
+        val uri = intent.getStringExtra(EXTRA_PRIVACY_IMAGE_URI)?.takeIf { it.isNotBlank() }
+        compositor.setPrivacyImageUri(uri)
     }
 
     private fun togglePrivacyScreen() {
@@ -336,11 +344,13 @@ class LiveStreamService : Service(), ConnectChecker {
         const val ACTION_STOP = "io.github.mauriciogamedev.livestudio.stream.STOP"
         const val ACTION_STATUS = "io.github.mauriciogamedev.livestudio.stream.STATUS"
         const val ACTION_TOGGLE_PRIVACY = "io.github.mauriciogamedev.livestudio.stream.TOGGLE_PRIVACY"
+        const val ACTION_SET_PRIVACY_IMAGE = "io.github.mauriciogamedev.livestudio.stream.SET_PRIVACY_IMAGE"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_result_data"
         const val EXTRA_SCENE_JSON = "scene_snapshot_json"
         const val EXTRA_CANVAS_WIDTH = "editor_canvas_width_px"
         const val EXTRA_CANVAS_HEIGHT = "editor_canvas_height_px"
+        const val EXTRA_PRIVACY_IMAGE_URI = "privacy_image_uri"
         const val EXTRA_STATUS = "status"
         const val EXTRA_MESSAGE = "message"
 
