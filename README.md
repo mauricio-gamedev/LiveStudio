@@ -1,37 +1,36 @@
 # Live Studio (Android)
 
-Projeto Android nativo para um estúdio móvel de transmissão ao vivo, com editor visual de cenas e composição por camadas. O PRISM Live Studio é uma referência funcional; este projeto terá identidade, código e implementação próprios.
+Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.1.0
+## Estado atual — 0.2.0
 
-Esta primeira base entrega o editor inicial e a persistência local do documento de cenas:
+- Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
+- A camada de captura é criada em proporção horizontal 16:9 dentro da cena vertical 9:16.
+- Movimentação com um dedo e redimensionamento por alça visível no canto inferior direito, preservando a proporção.
+- Texto, WebView, imagem, QR Code e marcador de captura/chat.
+- Persistência local e migração dos marcadores antigos para a nova geometria.
+- Configuração RTMP/RTMPS com URL do servidor e chave separadas.
+- Credenciais criptografadas com AES-GCM e chave não exportável do Android Keystore.
+- Serviço de primeiro plano com MediaProjection, captura de tela e publicação por RootEncoder 2.8.1.
+- Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
 
-- cenas independentes em 16:9 e 9:16;
-- camadas de texto, página web, imagem, QR Code, captura de tela (marcador de integração) e chat por URL;
-- pré-visualização de texto, WebView, imagens e QR Codes;
-- arrastar camadas para reposicionar;
-- redimensionar camadas com gesto de pinça;
-- mostrar/ocultar, bloquear/desbloquear, excluir e reordenar camadas;
-- criar e alternar entre cenas;
-- salvar cenas e camadas localmente;
-- GitHub Actions para compilar o APK de depuração.
+## Limite importante desta versão
 
-## Ainda não implementado
+O serviço envia a captura do dispositivo diretamente para RTMP. As camadas Web, texto, imagem e QR do editor ainda não são misturadas ao vídeo enviado; a integração do modelo de cenas com um compositor off-screen é a próxima etapa. A camada de captura no editor é um marcador 16:9, não um preview ao vivo da captura.
 
-A interface do editor não deve ser confundida com uma transmissão funcional. Esta versão ainda não inclui captura real de tela/áudio, câmera ao vivo, compositor de saída, codificação H.264/AAC, gravação ou transporte RTMP/RTMPS. A camada de captura está identificada como ponto de integração, não como fonte operacional.
+Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlaybackCapture. Cada jogo precisa permitir a captura segundo a política de áudio do próprio aplicativo. Quando um jogo bloqueia a captura interna, o áudio do jogo pode não chegar. Cada sessão MediaProjection pede novamente a autorização do usuário.
 
-## Stack inicial
+## Stack
 
-- Kotlin e Android SDK nativo;
-- Android Views para o canvas e as fontes que precisam ser renderizadas na pré-visualização;
-- WebView para fontes web/chat;
-- ZXing Core para geração de QR Codes;
-- MediaProjection e MediaCodec serão integrados em módulos separados;
-- motor RTMP/RTMPS será isolado do editor e do modelo de cenas.
+- Kotlin e Android SDK nativo.
+- RootEncoder 2.8.1 (Apache-2.0) para codificação e transporte RTMP/RTMPS.
+- ZXing Core para QR Codes.
+- Android MediaProjection para captura de tela.
+- Android Keystore + AES/GCM para segredos de transmissão.
 
 ## Build
 
-O workflow `.github/workflows/android-debug.yml` compila `:app:assembleDebug` e publica `LiveStudio-debug` como artefato do GitHub Actions.
+O workflow .github/workflows/bootstrap-source.yml compila :app:assembleDebug e publica o APK como artefato do GitHub Actions.
 
 - minSdk: 26
 - compileSdk: 36
@@ -42,4 +41,4 @@ O workflow `.github/workflows/android-debug.yml` compila `:app:assembleDebug` e 
 
 ## Primeiro dispositivo de validação
 
-Samsung Galaxy S21 FE 5G. O perfil inicial de transmissão planejado é 720p30; a estabilidade de 1080p e 60 FPS só será definida após medições reais.
+Samsung Galaxy S21 FE 5G. 720p30 é um perfil inicial, não uma garantia de estabilidade térmica ou de rede. 1080p e 60 FPS serão avaliados depois de medições reais.

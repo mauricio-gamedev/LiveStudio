@@ -1,57 +1,35 @@
 # Architecture
 
-## Current editor foundation
+## Current scene editor
 
-`data/SceneModel.kt` defines scenes and source layers. `SceneRepository` serializes the document locally. `ScenePreviewView` creates a preview view for each layer and maps normalized geometry to the preview canvas. `MainActivity` provides scene selection and layer editing controls.
+- data/SceneModel.kt: scenes and normalized source layers.
+- data/SceneRepository.kt: local JSON persistence and migration of v0.1 capture-layer geometry.
+- editor/ScenePreviewView.kt: scene preview, source wrappers and a dedicated touch surface for editing.
+- MainActivity.kt: source picker, scenes, layer panel, RTMP settings and capture consent.
 
-The scene model is intentionally independent of any future video encoder. A later compositor can read the same model and render each source into a shared output surface.
+Scene dimensions are normalized to the canvas. A portrait TikTok canvas is 9:16; the screen/game layer is 16:9 inside it. The editor uses one-finger drag for move and a visible corner handle for ratio-preserving resize.
 
-## Target pipeline
+## Current capture and transport path
 
-```text
-Scene document
-  ├─ Screen/game capture
-  ├─ WebView/widget sources
-  ├─ Text and image sources
-  ├─ QR and chat sources
-  ├─ Camera and media sources
-  └─ Future avatars/effects
-          ↓
-Scene compositor (EGL/OpenGL or another measured rendering path)
-          ↓
-Video encoder (MediaCodec / H.264)
-Audio capture + mixer (AudioPlaybackCapture where allowed + microphone)
-          ↓
-Audio encoder (AAC)
-          ↓
-RTMP/RTMPS transport
-          ↓
-Restream → TikTok
-```
+MainActivity requests microphone permission and MediaProjection consent, then starts LiveStreamService with the one-time result token.
 
-## Module boundaries
+LiveStreamService obtains MediaProjection once for the session, feeds ScreenSource into RootEncoder, mixes internal playback plus microphone on Android 10+ where available, encodes H.264/AAC and publishes via RTMP/RTMPS.
 
-- `data`: scene, layer, project persistence, schema migration.
-- `editor`: preview canvas, layer selection and manipulation, source property panels.
-- `capture`: MediaProjection session, permission result, virtual display, lifecycle.
-- `audio`: playback capture, microphone, mixing, level meters, mute/monitor controls.
-- `compositor`: source textures, transforms, alpha, z-order, frame clock, output surface.
-- `encoder`: H.264/AAC configuration, timestamps, bitrate and keyframe control.
-- `stream`: RTMP/RTMPS connection, reconnect strategy, statistics and stream state.
-- `privacy`: screensaver/privacy scene and notification/permission UX.
+## Explicit remaining gap
 
-## Rendering rules
+The first RTMP milestone streams the Android display directly. It does not yet composite the editor's WebView, text, image, QR, chat and capture-layer model into the transmitted frames. The next rendering milestone must build an off-screen compositor from the same Scene and SceneLayer model and feed that output to the encoder.
 
-- Keep scene geometry normalized (0.0–1.0) so scenes can adapt to multiple output sizes.
-- Use one consistent z-order definition in the editor and stream compositor.
-- Avoid capturing the Android editor UI as a substitute for composing sources.
-- WebView sources require lifecycle management and should not be recreated on every drag operation.
-- For the final output, render off-screen; system overlay windows are not the stream canvas.
+## Android capture rules
 
-## Capture and audio
+- Screen capture is user-consented for each session.
+- The MediaProjection token is used once; its callback releases resources when Android or the user ends the session.
+- The foreground service declares mediaProjection and microphone types.
+- Internal playback audio is subject to AudioPlaybackCapture eligibility and source-app policy.
+- The capture session remains distinct from the editor preview.
 
-MediaProjection is a separate user-consented capture session. Internal audio capture depends on Android's playback-capture eligibility and source-app policy; microphone capture is a separate input. Neither limitation changes the scene-editor architecture.
+## Next modules
 
-## Streaming
-
-Keep server URL, stream key, encoder settings, and network state out of scene-layer data. Stream credentials must be handled as secrets and excluded from logs and repository commits.
+1. Off-screen scene compositor with matching 16:9 / 9:16 canvas geometry.
+2. Route the composed surface to H.264/AAC instead of full-device display capture.
+3. Add camera and independent audio controls / meters.
+4. Add chat providers, privacy scene and local recording.

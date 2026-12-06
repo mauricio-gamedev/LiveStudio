@@ -1,16 +1,24 @@
 package io.github.mauriciogamedev.livestudio
 
+import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputType
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -23,6 +31,9 @@ import io.github.mauriciogamedev.livestudio.data.SceneLayer
 import io.github.mauriciogamedev.livestudio.data.SceneRepository
 import io.github.mauriciogamedev.livestudio.data.StudioDocument
 import io.github.mauriciogamedev.livestudio.editor.ScenePreviewView
+import io.github.mauriciogamedev.livestudio.stream.LiveStreamService
+import io.github.mauriciogamedev.livestudio.stream.StreamConfig
+import io.github.mauriciogamedev.livestudio.stream.StreamCredentialStore
 
 class MainActivity : Activity() {
     private lateinit var repository: SceneRepository
@@ -31,6 +42,15 @@ class MainActivity : Activity() {
     private lateinit var layersContainer: LinearLayout
     private lateinit var scenesContainer: LinearLayout
     private var selectedLayerId: String? = null
+    private lateinit var streamStatusText: TextView
+    private lateinit var streamActionButton: TextView
+    private var streamReceiverRegistered = false
+
+    private val streamStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == LiveStreamService.ACTION_STATUS) updateStreamPanel()
+        }
+    }
 
     private val background = Color.rgb(12, 16, 24)
     private val panel = Color.rgb(22, 29, 41)
@@ -47,9 +67,26 @@ class MainActivity : Activity() {
         refreshEditor()
     }
 
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter(LiveStreamService.ACTION_STATUS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(streamStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(streamStatusReceiver, filter)
+        }
+        streamReceiverRegistered = true
+        updateStreamPanel()
+    }
+
     override fun onPause() {
-        super.onPause()
         saveDocument()
+        if (streamReceiverRegistered) {
+            runCatching { unregisterReceiver(streamStatusReceiver) }
+            streamReceiverRegistered = false
+        }
+        super.onPause()
     }
 
     private fun buildScreen() {
@@ -112,6 +149,7 @@ class MainActivity : Activity() {
         content.addView(sceneScroll)
 
         content.addView(buildFooter(), margins(top = 20))
+        content.addView(buildStreamPanel(), margins(top = 18))
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -229,6 +267,23 @@ class MainActivity : Activity() {
     @Deprecated("The simple picker callback is retained for broad Android compatibility in this starter.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SCREEN_CAPTURE) {
+            if (resultCode == RESULT_OK && data != null) {
+                val serviceIntent = Intent(this, LiveStreamService::class.java).apply {
+                    action = LiveStreamService.ACTION_START
+                    putExtra(LiveStreamService.EXTRA_RESULT_CODE, resultCode)
+                    putExtra(LiveStreamService.EXTRA_PROJECTION_DATA, data)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent)
+                } else {
+                    startService(serviceIntent)
+                }
+            } else {
+                toast("Permissão de captura cancelada.")
+            }
+            return
+        }
         if (requestCode == REQUEST_IMAGE && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             runCatching {
@@ -239,16 +294,19 @@ class MainActivity : Activity() {
     }
 
     private fun addCaptureLayer() {
+        val portraitCanvas = document.selectedScene()?.portrait == true
         addLayer(
             SceneLayer(
-                name = "Captura de tela",
+                name = "Captura de tela • 16:9",
                 kind = LayerKind.CAPTURE,
                 content = "capture-source-pending",
-                width = 0.62f,
-                height = 0.34f
+                centerX = 0.5f,
+                centerY = 0.5f,
+                width = 0.90f,
+                height = if (portraitCanvas) 0.285f else 0.506f
             )
         )
-        toast("Camada criada. A captura real será conectada ao serviço MediaProjection na próxima etapa.")
+        toast("Camada horizontal 16:9 adicionada à cena.")
     }
 
     private fun addLayer(layer: SceneLayer) {
@@ -363,6 +421,159 @@ class MainActivity : Activity() {
         scenesContainer.addView(chip("＋ CENA", { createScene() }))
     }
 
+
+    private fun buildStreamPanel(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = rounded(panel, 14)
+        }
+        box.addView(label("TRANSMISSÃO", 10, accent, bold = true))
+        box.addView(label("RTMP / RTMPS", 17, textPrimary, bold = true), margins(top = 5))
+        streamStatusText = label("Configure servidor e chave para começar.", 12, textSecondary)
+        box.addView(streamStatusText, margins(top = 6))
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        buttons.addView(
+            miniButton("CONFIGURAR") { showStreamConfigDialog() },
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) }
+        )
+        streamActionButton = miniButton("INICIAR LIVE") { onStreamAction() }.apply {
+            setTextColor(Color.rgb(11, 33, 29))
+            background = rounded(accent, 10)
+        }
+        buttons.addView(streamActionButton, LinearLayout.LayoutParams(0, dp(44), 1f))
+        box.addView(buttons, margins(top = 12))
+        box.addView(
+            label(
+                "A captura pede autorização do Android. Em Android 10+, o áudio interno só chega quando o jogo permite captura; o microfone é combinado quando autorizado.",
+                10,
+                textSecondary
+            ),
+            margins(top = 10)
+        )
+        return box
+    }
+
+    private fun showStreamConfigDialog() {
+        val saved = StreamCredentialStore(this).load()
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val serverInput = EditText(this).apply {
+            hint = "rtmp://servidor/app ou rtmps://servidor/app"
+            setSingleLine(true)
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(saved?.serverUrl.orEmpty())
+        }
+        val keyInput = EditText(this).apply {
+            hint = "Chave de transmissão"
+            setSingleLine(true)
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        fields.addView(label("ENDEREÇO DO SERVIDOR", 10, textSecondary, bold = true))
+        fields.addView(serverInput, margins(top = 4, bottom = 10))
+        fields.addView(label("CHAVE DE TRANSMISSÃO", 10, textSecondary, bold = true))
+        fields.addView(keyInput, margins(top = 4))
+        fields.addView(
+            label("Servidor e chave são criptografados com Android Keystore e não aparecem no status da live.", 10, textSecondary),
+            margins(top = 8)
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Conexão RTMP / RTMPS")
+            .setView(fields)
+            .setNegativeButton("Cancelar", null)
+            .setNeutralButton("Apagar dados") { _, _ ->
+                StreamCredentialStore(this).clear()
+                toast("Dados de transmissão removidos.")
+                updateStreamPanel()
+            }
+            .setPositiveButton("Salvar") { _, _ ->
+                val server = serverInput.text.toString().trim()
+                val key = keyInput.text.toString().trim()
+                if (server.isBlank() || key.isBlank()) {
+                    toast("Informe servidor e chave.")
+                    return@setPositiveButton
+                }
+                runCatching {
+                    StreamConfig(server, key).buildEndpoint()
+                    StreamCredentialStore(this).save(server, key)
+                }.onSuccess {
+                    toast("Conexão salva com segurança.")
+                    updateStreamPanel()
+                }.onFailure {
+                    toast(it.message ?: "Endereço RTMP inválido.")
+                }
+            }
+            .show()
+    }
+
+    private fun onStreamAction() {
+        val preferences = getSharedPreferences(LiveStreamService.STATUS_PREFERENCES, MODE_PRIVATE)
+        val state = preferences.getString(LiveStreamService.KEY_STATUS, LiveStreamService.STATUS_IDLE)
+        val active = state == LiveStreamService.STATUS_CONNECTING ||
+            state == LiveStreamService.STATUS_STREAMING ||
+            state == "PREPARING"
+        if (active) {
+            startService(Intent(this, LiveStreamService::class.java).setAction(LiveStreamService.ACTION_STOP))
+            updateStreamPanel()
+            return
+        }
+
+        if (StreamCredentialStore(this).load() == null) {
+            showStreamConfigDialog()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_PERMISSION)
+        } else {
+            requestScreenCaptureConsent()
+        }
+    }
+
+    private fun requestScreenCaptureConsent() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUDIO_PERMISSION) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                requestScreenCaptureConsent()
+            } else {
+                toast("O microfone é necessário para combinar sua voz com a transmissão.")
+            }
+        }
+    }
+
+    private fun updateStreamPanel() {
+        if (!::streamStatusText.isInitialized || !::streamActionButton.isInitialized) return
+        val preferences = getSharedPreferences(LiveStreamService.STATUS_PREFERENCES, MODE_PRIVATE)
+        val state = preferences.getString(LiveStreamService.KEY_STATUS, LiveStreamService.STATUS_IDLE)
+        val message = preferences.getString(LiveStreamService.KEY_MESSAGE, null)
+        streamStatusText.text = message ?: "Configure o servidor RTMP e a chave."
+        val active = state == LiveStreamService.STATUS_CONNECTING ||
+            state == LiveStreamService.STATUS_STREAMING ||
+            state == "PREPARING"
+        streamActionButton.text = if (active) "PARAR LIVE" else "INICIAR LIVE"
+        streamActionButton.setTextColor(if (active) Color.WHITE else Color.rgb(11, 33, 29))
+        streamActionButton.background = rounded(if (active) Color.rgb(184, 75, 82) else accent, 10)
+    }
+
     private fun saveDocument() = repository.save(document)
 
     private fun chip(text: String, action: (() -> Unit)? = null, highlighted: Boolean = false): TextView =
@@ -420,5 +631,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_IMAGE = 4102
+        private const val REQUEST_SCREEN_CAPTURE = 4103
+        private const val REQUEST_AUDIO_PERMISSION = 4104
     }
 }
