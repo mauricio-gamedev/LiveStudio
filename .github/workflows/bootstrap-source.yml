@@ -1,0 +1,63 @@
+name: Bootstrap source and verify Android build
+
+on:
+  push:
+    branches:
+      - feature/scene-editor-foundation
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Expand initial project source
+        shell: bash
+        run: |
+          if [[ -f .bootstrap/part1.b64 ]]; then
+            cat .bootstrap/part1.b64 .bootstrap/part2.b64 .bootstrap/part3.b64 .bootstrap/part4a.b64 .bootstrap/part4.b64 .bootstrap/part5.b64 | base64 --decode > /tmp/live-studio-starter.tar.gz
+            mkdir -p /tmp/live-studio
+            tar -xzf /tmp/live-studio-starter.tar.gz -C /tmp/live-studio
+            cp -a /tmp/live-studio/LiveStudioAndroid/. .
+            rm -rf .bootstrap
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: add Android scene editor foundation"
+              git push origin "HEAD:${GITHUB_REF_NAME}"
+            fi
+          fi
+
+      - name: Refresh checkout after source extraction
+        run: |
+          git fetch origin "${GITHUB_REF_NAME}"
+          git reset --hard "origin/${GITHUB_REF_NAME}"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.5.0"
+
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveStudio-bootstrap-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
