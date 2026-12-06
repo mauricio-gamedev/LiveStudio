@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.Image
@@ -69,18 +70,50 @@ class SceneCompositor(
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val capturePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
+    private val capturePlaceholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(26, 35, 48)
     }
-
+    private val centeredLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    private val privacyCardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(19, 29, 43) }
+    private val privacyBrandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(112, 225, 181)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val privacyTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+    private val privacySubtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(165, 179, 197)
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+    private val designWidth = if (scene.portrait) 720f else 1280f
+    private val designHeight = if (scene.portrait) 1280f else 720f
+    private val visibleLayers = scene.layers.filter { it.visible }
+    private val layerDestinations = visibleLayers.associate {
+        it.id to layerRect(it, designWidth, designHeight)
+    }
     private val staticBitmaps = mutableMapOf<String, Bitmap>()
+    private val imageDestinations = mutableMapOf<String, RectF>()
+    private val imageSourceRects = mutableMapOf<String, Rect>()
+    private val textSources = mutableMapOf<String, TextSource>()
     private val captureLock = Any()
     private var captureBitmap: Bitmap? = null
     private val webLock = Any()
     private val webSources = mutableMapOf<String, WebSource>()
     private val captureBytes = ByteArray(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4)
+    private val capturePixelBuffer = ByteBuffer.wrap(captureBytes)
+    private var lastCaptureCopyUptimeMs = 0L
+    private val privacyCanvasBounds = RectF(0f, 0f, config.width.toFloat(), config.height.toFloat())
+    private var privacyImageDestination: RectF? = null
+    private val privacyCardBounds = RectF()
     private val renderLock = Any()
     @Volatile private var rendererFps = 0
     @Volatile private var lastRenderDurationMs = 0L
@@ -106,6 +139,11 @@ class SceneCompositor(
         val view: WebView,
         val bitmap: Bitmap,
         val bitmapCanvas: Canvas
+    )
+
+    private data class TextSource(
+        val layout: StaticLayout,
+        val textWidth: Int
     )
 
     private val renderRunnable = object : Runnable {
@@ -160,6 +198,7 @@ class SceneCompositor(
                 val replacement = uri?.let(::decodeImage)
                 val previous = privacyImageBitmap
                 privacyImageBitmap = replacement
+                privacyImageDestination = replacement?.let { fitRect(it, privacyCanvasBounds) }
                 if (previous !== replacement && previous != null && !previous.isRecycled) previous.recycle()
                 if (privacyScreenEnabled) renderFrame()
             }
@@ -186,6 +225,7 @@ class SceneCompositor(
         prepareStaticSources()
         prepareWebSources()
         privacyImageBitmap = privacyImageUri?.let(::decodeImage)
+        privacyImageDestination = privacyImageBitmap?.let { fitRect(it, privacyCanvasBounds) }
 
         renderThread = HandlerThread("LiveStudioSceneRenderer").also { it.start() }
         renderHandler = Handler(renderThread!!.looper)
@@ -194,11 +234,13 @@ class SceneCompositor(
             it.visible && it.kind == LayerKind.CAPTURE
         }
         if (captureLayer != null) {
+            // Two buffers are sufficient for acquireLatestImage and avoid retaining
+            // a third full-resolution RGBA frame while the renderer is busy.
             val reader = ImageReader.newInstance(
                 CAPTURE_WIDTH,
                 CAPTURE_HEIGHT,
                 PixelFormat.RGBA_8888,
-                3
+                2
             )
             imageReader = reader
             reader.setOnImageAvailableListener({ source -> copyLatestCaptureFrame(source) }, renderHandler)
@@ -221,16 +263,46 @@ class SceneCompositor(
         nextFrameUptimeMs = 0L
         renderWindowStartedAtMs = 0L
         renderWindowFrameCount = 0
+        lastCaptureCopyUptimeMs = 0L
         running = true
         mainHandler.post(webRefreshRunnable)
         renderHandler?.post(renderRunnable)
     }
 
     private fun prepareStaticSources() {
-        scene.layers.filter { it.visible }.forEach { layer ->
+        visibleLayers.forEach { layer ->
+            val destination = layerDestinations[layer.id] ?: return@forEach
             when (layer.kind) {
-                LayerKind.IMAGE -> decodeImage(layer.content)?.let { staticBitmaps[layer.id] = it }
-                LayerKind.QR -> createQrBitmap(layer.content)?.let { staticBitmaps[layer.id] = it }
+                LayerKind.IMAGE -> decodeImage(layer.content)?.let { bitmap ->
+                    staticBitmaps[layer.id] = bitmap
+                    if (layer.fillsCanvas) {
+                        imageDestinations[layer.id] = destination
+                        imageSourceRects[layer.id] = centerCropSourceRect(bitmap, destination)
+                    } else {
+                        imageDestinations[layer.id] = fitRect(bitmap, destination)
+                    }
+                }
+                LayerKind.QR -> createQrBitmap(layer.content)?.let { bitmap ->
+                    staticBitmaps[layer.id] = bitmap
+                    imageDestinations[layer.id] = fitRect(bitmap, destination)
+                }
+                LayerKind.TEXT -> {
+                    val value = layer.content.ifBlank { layer.name }.trim()
+                    if (value.isNotBlank()) {
+                        val textWidth = max(1, destination.width().roundToInt() - 24)
+                        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.WHITE
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                            textAlign = Paint.Align.CENTER
+                            textSize = min(48f, max(18f, destination.height() * 0.22f))
+                        }
+                        val layout = StaticLayout.Builder.obtain(value, 0, value.length, paint, textWidth)
+                            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                            .setIncludePad(false)
+                            .build()
+                        textSources[layer.id] = TextSource(layout, textWidth)
+                    }
+                }
                 else -> Unit
             }
         }
@@ -284,8 +356,8 @@ class SceneCompositor(
         val viewportWidth = editorCanvasWidthPx.takeIf { it > 0 } ?: designWidth
         val viewportHeight = editorCanvasHeightPx.takeIf { it > 0 } ?: designHeight
 
-        scene.layers.filter {
-            it.visible && (it.kind == LayerKind.WEB || it.kind == LayerKind.CHAT) && it.content.isNotBlank()
+        visibleLayers.filter {
+            (it.kind == LayerKind.WEB || it.kind == LayerKind.CHAT) && it.content.isNotBlank()
         }.forEach { layer ->
             val width = (viewportWidth * layer.width).roundToInt().coerceIn(64, viewportWidth.coerceAtLeast(64))
             val height = (viewportHeight * layer.height).roundToInt().coerceIn(48, viewportHeight.coerceAtLeast(48))
@@ -329,34 +401,45 @@ class SceneCompositor(
 
     private fun copyLatestCaptureFrame(reader: ImageReader) {
         synchronized(renderLock) {
-        val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
-        try {
-            val plane = image.planes.firstOrNull() ?: return
-            val pixelStride = plane.pixelStride
-            if (pixelStride < 4) return
-            val rowBytes = image.width * 4
-            val bytes = captureBytes
-            val source = plane.buffer.duplicate()
-            for (row in 0 until image.height) {
-                val sourceOffset = row * plane.rowStride
-                if (sourceOffset + rowBytes > source.limit()) break
-                source.position(sourceOffset)
-                source.get(bytes, row * rowBytes, rowBytes)
-            }
-            synchronized(captureLock) {
-                val bitmap = captureBitmap?.takeIf {
-                    !it.isRecycled && it.width == image.width && it.height == image.height
-                } ?: Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888).also {
-                    captureBitmap?.let { old -> if (!old.isRecycled) old.recycle() }
-                    captureBitmap = it
+            // The screen may produce 60 Hz frames, but the RTMP encoder consumes 30 Hz.
+            // Always acquire/close the latest image to drain ImageReader, then copy at
+            // most one frame per output interval instead of doing twice the memory work.
+            val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
+            try {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastCaptureCopyUptimeMs < CAPTURE_COPY_INTERVAL_MS) return
+
+                val plane = image.planes.firstOrNull() ?: return
+                if (plane.pixelStride < 4) return
+                val rowBytes = image.width * 4
+                val source = plane.buffer.duplicate()
+                var copiedRows = 0
+                for (row in 0 until image.height) {
+                    val sourceOffset = row * plane.rowStride
+                    if (sourceOffset + rowBytes > source.limit()) break
+                    source.position(sourceOffset)
+                    source.get(captureBytes, row * rowBytes, rowBytes)
+                    copiedRows++
                 }
-                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
+                // Do not publish a partially copied frame with stale rows from the prior one.
+                if (copiedRows != image.height) return
+
+                synchronized(captureLock) {
+                    val bitmap = captureBitmap?.takeIf {
+                        !it.isRecycled && it.width == image.width && it.height == image.height
+                    } ?: Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888).also {
+                        captureBitmap?.let { old -> if (!old.isRecycled) old.recycle() }
+                        captureBitmap = it
+                    }
+                    capturePixelBuffer.position(0)
+                    bitmap.copyPixelsFromBuffer(capturePixelBuffer)
+                }
+                lastCaptureCopyUptimeMs = now
+            } catch (_: Exception) {
+                // A single dropped capture frame must not terminate the outgoing scene renderer.
+            } finally {
+                image.close()
             }
-        } catch (_: Exception) {
-            // A single dropped capture frame must not terminate the outgoing scene renderer.
-        } finally {
-            image.close()
-        }
         }
     }
 
@@ -375,8 +458,6 @@ class SceneCompositor(
                     drawPrivacyScreen(canvas, outputWidth, outputHeight)
                 } else {
                     canvas.drawColor(Color.BLACK)
-                    val designWidth = if (scene.portrait) 720f else 1280f
-                    val designHeight = if (scene.portrait) 1280f else 720f
                     val sceneAspect = designWidth / designHeight
                     val outputAspect = outputWidth / outputHeight
                     val sceneRenderWidth = if (sceneAspect > outputAspect) outputWidth else outputHeight * sceneAspect
@@ -386,17 +467,12 @@ class SceneCompositor(
                     canvas.save()
                     canvas.translate(offsetX, offsetY)
                     canvas.scale(sceneRenderWidth / designWidth, sceneRenderHeight / designHeight)
-                    scene.layers.filter { it.visible }.forEach { layer ->
-                        val destination = layerRect(layer, designWidth, designHeight)
+                    visibleLayers.forEach { layer ->
+                        val destination = layerDestinations[layer.id] ?: return@forEach
                         when (layer.kind) {
-                            LayerKind.IMAGE -> staticBitmaps[layer.id]?.let {
-                                drawImage(canvas, it, destination, layer.fillsCanvas)
-                            }
+                            LayerKind.IMAGE, LayerKind.QR -> drawCachedImage(canvas, layer)
                             LayerKind.CAPTURE -> drawCapture(canvas, destination)
                             LayerKind.TEXT -> drawText(canvas, layer, destination)
-                            LayerKind.QR -> staticBitmaps[layer.id]?.let {
-                                drawImage(canvas, it, destination, centerCrop = false)
-                            }
                             LayerKind.WEB, LayerKind.CHAT -> drawWeb(canvas, layer, destination)
                         }
                     }
@@ -413,44 +489,29 @@ class SceneCompositor(
     private fun drawPrivacyScreen(canvas: Canvas, width: Float, height: Float) {
         canvas.drawColor(Color.rgb(8, 13, 21))
         val customImage = privacyImageBitmap
-        if (customImage != null && !customImage.isRecycled) {
-            // Preserve the complete selected image. A landscape banner is letterboxed,
-            // not cropped or stretched to fill the portrait live canvas.
-            drawImage(canvas, customImage, RectF(0f, 0f, width, height), centerCrop = false)
+        val imageDestination = privacyImageDestination
+        if (customImage != null && !customImage.isRecycled && imageDestination != null) {
+            // Preserve the complete selected image. Its FIT_CENTER bounds are calculated
+            // once when the image changes, not allocated again on every output frame.
+            canvas.drawBitmap(customImage, null, imageDestination, bitmapPaint)
             return
         }
         val centerX = width / 2f
         val centerY = height / 2f
         val unit = min(width / 720f, height / 1280f)
-        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(19, 29, 43) }
-        val brand = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(112, 225, 181)
-            textAlign = Paint.Align.CENTER
-            textSize = 18f * unit
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        }
-        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            textSize = 34f * unit
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        }
-        val subtitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(165, 179, 197)
-            textAlign = Paint.Align.CENTER
-            textSize = 18f * unit
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        }
-        val cardBounds = RectF(
+        privacyBrandPaint.textSize = 18f * unit
+        privacyTitlePaint.textSize = 34f * unit
+        privacySubtitlePaint.textSize = 18f * unit
+        privacyCardBounds.set(
             width * 0.09f,
             centerY - 112f * unit,
             width * 0.91f,
             centerY + 112f * unit
         )
-        canvas.drawRoundRect(cardBounds, 22f * unit, 22f * unit, card)
-        canvas.drawText("LIVE STUDIO", centerX, centerY - 58f * unit, brand)
-        canvas.drawText("TELA SEGURA ATIVA", centerX, centerY + 8f * unit, title)
-        canvas.drawText("Seu conteúdo está oculto", centerX, centerY + 56f * unit, subtitle)
+        canvas.drawRoundRect(privacyCardBounds, 22f * unit, 22f * unit, privacyCardPaint)
+        canvas.drawText("LIVE STUDIO", centerX, centerY - 58f * unit, privacyBrandPaint)
+        canvas.drawText("TELA SEGURA ATIVA", centerX, centerY + 8f * unit, privacyTitlePaint)
+        canvas.drawText("Seu conteúdo está oculto", centerX, centerY + 56f * unit, privacySubtitlePaint)
     }
 
     private fun layerRect(layer: SceneLayer, designWidth: Float, designHeight: Float): RectF {
@@ -475,39 +536,32 @@ class SceneCompositor(
             } else false
         }
         if (!hasFrame) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(26, 35, 48) }
-            canvas.drawRect(destination, paint)
+            canvas.drawRect(destination, capturePlaceholderPaint)
             drawCenteredLabel(canvas, "AGUARDANDO CAPTURA DO JOGO", destination)
         }
     }
 
     private fun drawText(canvas: Canvas, layer: SceneLayer, destination: RectF) {
-        val value = layer.content.ifBlank { layer.name }.trim()
-        if (value.isBlank()) return
-        val textWidth = max(1, destination.width().roundToInt() - 24)
-        textPaint.textSize = min(48f, max(18f, destination.height() * 0.22f))
-        val layout = StaticLayout.Builder.obtain(value, 0, value.length, textPaint, textWidth)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setIncludePad(false)
-            .build()
+        val source = textSources[layer.id] ?: return
         canvas.save()
         canvas.clipRect(destination)
         canvas.translate(
-            destination.centerX() - textWidth / 2f,
-            destination.centerY() - layout.height / 2f
+            destination.centerX() - source.textWidth / 2f,
+            destination.centerY() - source.layout.height / 2f
         )
-        layout.draw(canvas)
+        source.layout.draw(canvas)
         canvas.restore()
     }
 
     private fun drawCenteredLabel(canvas: Canvas, value: String, destination: RectF) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            textSize = min(26f, max(14f, destination.height() * 0.08f))
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        canvas.drawText(value, destination.centerX(), destination.centerY(), paint)
+        centeredLabelPaint.textSize = min(26f, max(14f, destination.height() * 0.08f))
+        canvas.drawText(value, destination.centerX(), destination.centerY(), centeredLabelPaint)
+    }
+
+    private fun drawCachedImage(canvas: Canvas, layer: SceneLayer) {
+        val bitmap = staticBitmaps[layer.id] ?: return
+        val destination = imageDestinations[layer.id] ?: return
+        canvas.drawBitmap(bitmap, imageSourceRects[layer.id], destination, bitmapPaint)
     }
 
     private fun drawWeb(canvas: Canvas, layer: SceneLayer, destination: RectF) {
@@ -519,34 +573,33 @@ class SceneCompositor(
         }
     }
 
-    private fun drawImage(canvas: Canvas, bitmap: Bitmap, destination: RectF, centerCrop: Boolean) {
-        if (bitmap.isRecycled || destination.width() <= 0f || destination.height() <= 0f) return
-        if (!centerCrop) {
-            val scale = min(destination.width() / bitmap.width, destination.height() / bitmap.height)
-            val width = bitmap.width * scale
-            val height = bitmap.height * scale
-            val fitted = RectF(
-                destination.centerX() - width / 2f,
-                destination.centerY() - height / 2f,
-                destination.centerX() + width / 2f,
-                destination.centerY() + height / 2f
-            )
-            canvas.drawBitmap(bitmap, null, fitted, bitmapPaint)
-            return
-        }
+    private fun fitRect(bitmap: Bitmap, destination: RectF): RectF {
+        val scale = min(
+            destination.width() / bitmap.width,
+            destination.height() / bitmap.height
+        )
+        val width = bitmap.width * scale
+        val height = bitmap.height * scale
+        return RectF(
+            destination.centerX() - width / 2f,
+            destination.centerY() - height / 2f,
+            destination.centerX() + width / 2f,
+            destination.centerY() + height / 2f
+        )
+    }
 
+    private fun centerCropSourceRect(bitmap: Bitmap, destination: RectF): Rect {
         val sourceRatio = bitmap.width.toFloat() / bitmap.height
         val destinationRatio = destination.width() / destination.height()
-        val source = if (sourceRatio > destinationRatio) {
-            val cropWidth = (bitmap.height * destinationRatio).roundToInt()
+        return if (sourceRatio > destinationRatio) {
+            val cropWidth = (bitmap.height * destinationRatio).roundToInt().coerceIn(1, bitmap.width)
             val left = (bitmap.width - cropWidth) / 2
-            android.graphics.Rect(left, 0, left + cropWidth, bitmap.height)
+            Rect(left, 0, left + cropWidth, bitmap.height)
         } else {
-            val cropHeight = (bitmap.width / destinationRatio).roundToInt()
+            val cropHeight = (bitmap.width / destinationRatio).roundToInt().coerceIn(1, bitmap.height)
             val top = (bitmap.height - cropHeight) / 2
-            android.graphics.Rect(0, top, bitmap.width, top + cropHeight)
+            Rect(0, top, bitmap.width, top + cropHeight)
         }
-        canvas.drawBitmap(bitmap, source, destination, bitmapPaint)
     }
 
     fun release() {
@@ -574,6 +627,9 @@ class SceneCompositor(
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
             staticBitmaps.clear()
+            imageDestinations.clear()
+            imageSourceRects.clear()
+            textSources.clear()
         }
 
         mainHandler.post {
@@ -600,6 +656,7 @@ class SceneCompositor(
         private const val CAPTURE_WIDTH = 1280
         private const val CAPTURE_HEIGHT = 720
         private const val FRAME_INTERVAL_MS = 33L
+        private const val CAPTURE_COPY_INTERVAL_MS = 33L
         private const val WEB_REFRESH_INTERVAL_MS = 400L
     }
 }
