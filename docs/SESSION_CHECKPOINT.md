@@ -2,35 +2,34 @@
 
 ## Current milestone
 
-0.2.0 — Editor interaction repair + first RTMP screen publisher
+0.2.0 — Scene editor interaction repair + first RTMP screen publisher
 
-## Implemented in this milestone
+## Implemented
 
-- Capture layer is created as a landscape 16:9 source inside the portrait TikTok canvas.
-- Existing default capture placeholders from v0.1 are migrated to the new geometry.
-- Editor manipulation uses one-finger move plus a visible bottom-right resize handle.
-- Resizing preserves the physical aspect ratio and clamps the item inside the canvas.
-- RTMP/RTMPS configuration accepts a server URL and stream key separately.
+- New scenes default to portrait 9:16, matching the TikTok live target.
+- Capture layers are horizontal 16:9 in both portrait and landscape scene modes.
+- Existing v0.1 default capture placeholders migrate to the new geometry.
+- Editor interaction uses one-finger drag to move and a visible bottom-right handle to resize while preserving aspect.
+- RTMP/RTMPS server URL and stream key configuration is connected to MainActivity.
 - Credentials are encrypted with AES-GCM using a non-exportable Android Keystore key.
-- A foreground MediaProjection service captures the device display and sends it through RootEncoder.
-- Initial stream profile is 720 × 1280 at 30 FPS.
-- Android 10+ attempts mixed internal playback plus microphone audio; game capture remains policy-dependent.
+- Foreground MediaProjection service captures the device display and sends it through RootEncoder.
+- Initial publisher profile is 720 × 1280 at 30 FPS; internal game audio is attempted with microphone on Android 10+ and remains subject to each game's capture policy.
 
-## Explicit remaining work
+## Explicit limitations
 
-- Editor scene layers are not yet mixed into outgoing RTMP frames. Current RTMP sends the captured Android display directly.
-- The editor capture layer is a 16:9 marker, not a live MediaProjection preview.
-- Camera source, audio controls/meters, chat provider authentication, privacy screen and recording are not implemented.
-- End-to-end Restream/TikTok delivery and thermal/performance behavior still require testing on the Galaxy S21 FE.
-- Automated touch/instrumentation tests are still needed.
+- RTMP currently publishes the Android display directly. Scene layers (web, text, image, QR, chat and per-layer capture placement) are not yet composited into outgoing video.
+- The editor capture layer remains a 16:9 source placeholder, not a live capture preview.
+- Camera, local recording, screensaver/privacy source, chat provider authentication and audio meters are not implemented.
+- No physical S21 FE end-to-end Restream/TikTok test has been performed by this development run.
 
 ## Validation
 
-GitHub Actions is the build gate. RootEncoder 2.8.1 must resolve from JitPack and the debug APK must compile. The generated APK must be installed and tested on the Galaxy S21 FE before this milestone is treated as device-validated.
+GitHub Actions is the build gate. The latest workflow must resolve RootEncoder 2.8.1 from JitPack and successfully create the debug APK. Install and test on the Galaxy S21 FE before treating RTMP, touch and capture behavior as device-validated.
 
 ## Next steps
 
-1. Verify build and install the APK.
-2. Configure Restream server URL and key; request screen and microphone permissions.
-3. Test screen video, 30 FPS stability, microphone and internal game audio with an eligible game.
-4. Connect the scene model to an off-screen compositor and replace direct display output.
+1. Confirm CI build and inspect the generated APK.
+2. Test RTMP with Restream credentials, then verify TikTok receives the vertical stream.
+3. Test capture movement and handle resizing with multiple source types on device.
+4. Implement the off-screen compositor from the same Scene and SceneLayer model and route its output into the encoder instead of the Android display.
+5. Add camera, audio control/metering, privacy screensaver and local recording.

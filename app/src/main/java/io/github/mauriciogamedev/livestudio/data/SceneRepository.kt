@@ -44,7 +44,7 @@ class SceneRepository(context: Context) {
                         kotlin.math.abs(layer.height - 0.34f) < 0.01f
                     ) {
                         layer.width = 0.90f
-                        layer.height = if (scene.portrait) 0.285f else 0.506f
+                        layer.height = if (scene.portrait) 0.285f else 0.90f
                     }
                     scene.layers.add(layer)
                 }

@@ -131,7 +131,7 @@ class MainActivity : Activity() {
             topMargin = dp(8)
         })
 
-        content.addView(label("Toque em uma camada para selecionar. Arraste para mover e use dois dedos para redimensionar.", 11, textSecondary), margins(top = 8, bottom = 16))
+        content.addView(label("Toque para selecionar. Arraste o item para mover; puxe a alça verde no canto para redimensionar.", 11, textSecondary), margins(top = 8, bottom = 16))
         content.addView(buildSectionHeading("Adicionar fonte", "FONTES"), margins(bottom = 10))
         content.addView(buildSourcePicker())
 
@@ -165,7 +165,7 @@ class MainActivity : Activity() {
         brand.addView(label("LIVE STUDIO", 20, textPrimary, bold = true))
         brand.addView(label("ESTÚDIO DE TRANSMISSÃO MOBILE", 9, textSecondary, bold = true), margins(top = 2))
         row.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chip("PRÉ-VERSÃO 0.1", null, highlighted = true))
+        row.addView(chip("VERSÃO 0.2", null, highlighted = true))
         return row
     }
 
@@ -196,9 +196,9 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = rounded(panel, 14)
         }
-        box.addView(label("PRÓXIMO MÓDULO", 10, accent, bold = true))
-        box.addView(label("Compositor de saída + captura MediaProjection + motor RTMP/RTMPS", 13, textPrimary, bold = true), margins(top = 6))
-        box.addView(label("Esta primeira base já edita e salva camadas de cena. A transmissão ainda não está conectada.", 11, textSecondary), margins(top = 5))
+        box.addView(label("ESTADO DA TRANSMISSÃO", 10, accent, bold = true))
+        box.addView(label("Captura direta do dispositivo • RTMP / RTMPS • 720p30 vertical", 13, textPrimary, bold = true), margins(top = 6))
+        box.addView(label("Nesta etapa, a live envia a tela do celular. As camadas do editor ainda não entram no vídeo transmitido; isso será ligado pelo compositor de cenas.", 11, textSecondary), margins(top = 5))
         return box
     }
 
@@ -303,7 +303,7 @@ class MainActivity : Activity() {
                 centerX = 0.5f,
                 centerY = 0.5f,
                 width = 0.90f,
-                height = if (portraitCanvas) 0.285f else 0.506f
+                height = if (portraitCanvas) 0.285f else 0.90f
             )
         )
         toast("Camada horizontal 16:9 adicionada à cena.")
@@ -318,7 +318,14 @@ class MainActivity : Activity() {
     }
 
     private fun setSceneAspect(portrait: Boolean) {
-        document.selectedScene()?.portrait = portrait
+        val scene = document.selectedScene() ?: return
+        scene.portrait = portrait
+        scene.layers.filter { it.kind == LayerKind.CAPTURE }.forEach { layer ->
+            layer.width = 0.90f
+            layer.height = if (portrait) 0.285f else 0.90f
+            layer.centerX = 0.5f
+            layer.centerY = 0.5f
+        }
         saveDocument()
         refreshEditor()
     }

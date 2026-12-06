@@ -27,7 +27,7 @@ data class SceneLayer(
 data class Scene(
     val id: String = UUID.randomUUID().toString(),
     var name: String,
-    var portrait: Boolean = false,
+    var portrait: Boolean = true,
     val layers: MutableList<SceneLayer> = mutableListOf()
 )
 

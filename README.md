@@ -5,8 +5,9 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 ## Estado atual — 0.2.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
-- A camada de captura é criada em proporção horizontal 16:9 dentro da cena vertical 9:16.
-- Movimentação com um dedo e redimensionamento por alça visível no canto inferior direito, preservando a proporção.
+- Novas cenas começam em 9:16, para o TikTok.
+- A camada de captura é criada em proporção horizontal 16:9 dentro da cena vertical 9:16 e recalculada ao alternar o formato.
+- Movimentação com um dedo e redimensionamento por alça visível no canto inferior direito, preservando a proporção e mantendo a camada dentro do canvas.
 - Texto, WebView, imagem, QR Code e marcador de captura/chat.
 - Persistência local e migração dos marcadores antigos para a nova geometria.
 - Configuração RTMP/RTMPS com URL do servidor e chave separadas.
