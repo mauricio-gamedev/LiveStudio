@@ -323,8 +323,6 @@ class MainActivity : Activity() {
         scene.layers.filter { it.kind == LayerKind.CAPTURE }.forEach { layer ->
             layer.width = 0.90f
             layer.height = if (portrait) 0.285f else 0.90f
-            layer.centerX = 0.5f
-            layer.centerY = 0.5f
         }
         saveDocument()
         refreshEditor()
