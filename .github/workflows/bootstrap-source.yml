@@ -33,6 +33,9 @@ jobs:
           tar -tzf /tmp/live-studio-starter.tar.gz > /tmp/archive-files.txt
           tar -xzf /tmp/live-studio-starter.tar.gz -C /tmp/live-studio
           cp -a /tmp/live-studio/LiveStudioAndroid/. .
+          # Publish the normal Android workflow separately via the GitHub contents API,
+          # because this Actions token intentionally lacks the workflows permission.
+          rm -f .github/workflows/android-debug.yml
           rm -rf .bootstrap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
