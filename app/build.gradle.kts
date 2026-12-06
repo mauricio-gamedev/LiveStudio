@@ -2,6 +2,15 @@ plugins {
     id("com.android.application")
 }
 
+val stablePreviewKeystorePath = System.getenv("LIVE_STUDIO_KEYSTORE_PATH")
+val stablePreviewStorePassword = System.getenv("LIVE_STUDIO_KEYSTORE_PASSWORD")
+val stablePreviewKeyAlias = System.getenv("LIVE_STUDIO_KEY_ALIAS")
+val stablePreviewKeyPassword = System.getenv("LIVE_STUDIO_KEY_PASSWORD")
+val stablePreviewSigningReady = !stablePreviewKeystorePath.isNullOrBlank() &&
+    !stablePreviewStorePassword.isNullOrBlank() &&
+    !stablePreviewKeyAlias.isNullOrBlank() &&
+    !stablePreviewKeyPassword.isNullOrBlank()
+
 android {
     namespace = "io.github.mauriciogamedev.livestudio"
     compileSdk = 36
@@ -10,16 +19,30 @@ android {
         applicationId = "io.github.mauriciogamedev.livestudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
+    }
+
+    signingConfigs {
+        if (stablePreviewSigningReady) {
+            create("stablePreview") {
+                storeFile = file(stablePreviewKeystorePath!!)
+                storeType = "PKCS12"
+                storePassword = stablePreviewStorePassword
+                keyAlias = stablePreviewKeyAlias
+                keyPassword = stablePreviewKeyPassword
+            }
+        }
     }
 
     buildTypes {
         debug {
-            // CI debug signing keys are ephemeral; isolate this preview so earlier installs
-            // and their local scene documents remain untouched.
-            applicationIdSuffix = ".preview.privacy"
+            // Stable update channel, installed alongside the old 0.5.0 preview.
+            applicationIdSuffix = ".preview.fixed"
             versionNameSuffix = "-preview"
+            if (stablePreviewSigningReady) {
+                signingConfig = signingConfigs.getByName("stablePreview")
+            }
         }
         release {
             isMinifyEnabled = true
