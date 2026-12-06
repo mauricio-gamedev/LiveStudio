@@ -359,13 +359,26 @@ class MainActivity : Activity() {
     private fun refreshLayers() {
         layersContainer.removeAllViews()
         val scene = document.selectedScene() ?: return
+        layersContainer.addView(
+            label("TOPO = FRENTE  •  FUNDO = ATRÁS", 10, textSecondary, bold = true),
+            margins(bottom = 7)
+        )
         if (scene.layers.isEmpty()) {
-            layersContainer.addView(label("Nenhuma camada adicionada. Escolha uma fonte acima para começar.", 12, textSecondary), margins(top = 8, bottom = 8))
+            layersContainer.addView(
+                label("Nenhuma camada adicionada. Escolha uma fonte acima para começar.", 12, textSecondary),
+                margins(top = 8, bottom = 8)
+            )
             return
         }
 
-        scene.layers.asReversed().forEach { layer ->
+        // The last item in Scene.layers is drawn last by FrameLayout and therefore sits in front.
+        scene.layers.asReversed().forEachIndexed { displayIndex, layer ->
             val isSelected = layer.id == selectedLayerId
+            val stackLabel = when {
+                displayIndex == 0 -> "FRENTE"
+                displayIndex == scene.layers.lastIndex -> "FUNDO"
+                else -> "CAMADA \${displayIndex + 1}"
+            }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -379,7 +392,14 @@ class MainActivity : Activity() {
             }
             val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             info.addView(label(layer.name, 12, if (layer.visible) textPrimary else textSecondary, bold = true))
-            info.addView(label(layer.kind.label + if (layer.locked) " • bloqueada" else "", 9, textSecondary), margins(top = 2))
+            info.addView(
+                label(
+                    layer.kind.label + " • " + stackLabel + if (layer.locked) " • bloqueada" else "",
+                    9,
+                    textSecondary
+                ),
+                margins(top = 2)
+            )
             row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(miniButton(if (layer.visible) "◉" else "○") {
                 layer.visible = !layer.visible
@@ -401,6 +421,67 @@ class MainActivity : Activity() {
             })
             layersContainer.addView(row, margins(bottom = 6))
         }
+
+        val selected = scene.layers.firstOrNull { it.id == selectedLayerId } ?: return
+        val actionsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = rounded(panel, 12)
+        }
+        actionsPanel.addView(label("CAMADA SELECIONADA", 9, accent, bold = true))
+        actionsPanel.addView(label(selected.name, 12, textPrimary, bold = true), margins(top = 3, bottom = 8))
+
+        if (selected.kind == LayerKind.WEB || selected.kind == LayerKind.CHAT) {
+            val zoomRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            zoomRow.addView(
+                label("ZOOM DO CONTEÚDO", 10, textSecondary, bold = true),
+                LinearLayout.LayoutParams(0, dp(38), 1f)
+            )
+            zoomRow.addView(miniButton("−") { adjustSelectedContentZoom(-0.1f) }, margins(end = 5))
+            zoomRow.addView(
+                label("\${(selected.contentZoom * 100f).toInt()}%", 12, textPrimary, bold = true),
+                LinearLayout.LayoutParams(dp(52), dp(38))
+            )
+            zoomRow.addView(miniButton("+") { adjustSelectedContentZoom(0.1f) }, margins(end = 5))
+            zoomRow.addView(miniButton("100%") { setSelectedContentZoom(1f) })
+            actionsPanel.addView(zoomRow)
+            actionsPanel.addView(
+                label("Altera o zoom da página dentro da mesma caixa. Use dois dedos sobre a camada para ampliar ou reduzir.", 10, textSecondary),
+                margins(top = 3)
+            )
+        }
+
+        if (scene.layers.size > 1) {
+            val orderRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            orderRow.addView(
+                miniButton("TRAZER À FRENTE") { moveLayerToFront(selected) }.apply { textSize = 9f },
+                LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+            )
+            orderRow.addView(
+                miniButton("ENVIAR AO FUNDO") { moveLayerToBack(selected) }.apply { textSize = 9f },
+                LinearLayout.LayoutParams(0, dp(40), 1f)
+            )
+            actionsPanel.addView(orderRow, margins(top = 8))
+        }
+        layersContainer.addView(actionsPanel, margins(top = 4))
+    }
+
+    private fun adjustSelectedContentZoom(delta: Float) {
+        val layer = document.selectedScene()?.layers?.firstOrNull { it.id == selectedLayerId } ?: return
+        setSelectedContentZoom((layer.contentZoom + delta).coerceIn(0.5f, 3.0f))
+    }
+
+    private fun setSelectedContentZoom(zoom: Float) {
+        val layer = document.selectedScene()?.layers?.firstOrNull { it.id == selectedLayerId } ?: return
+        preview.setLayerContentZoom(layer.id, zoom)
+        saveDocument()
+        refreshLayers()
     }
 
     private fun moveLayer(layer: SceneLayer, direction: Int) {
@@ -410,6 +491,24 @@ class MainActivity : Activity() {
         if (current < 0 || current == target) return
         val moved = layers.removeAt(current)
         layers.add(target, moved)
+        saveDocument()
+        refreshEditor()
+    }
+
+    private fun moveLayerToFront(layer: SceneLayer) {
+        val layers = document.selectedScene()?.layers ?: return
+        val current = layers.indexOfFirst { it.id == layer.id }
+        if (current < 0 || current == layers.lastIndex) return
+        layers.add(layers.removeAt(current))
+        saveDocument()
+        refreshEditor()
+    }
+
+    private fun moveLayerToBack(layer: SceneLayer) {
+        val layers = document.selectedScene()?.layers ?: return
+        val current = layers.indexOfFirst { it.id == layer.id }
+        if (current <= 0) return
+        layers.add(0, layers.removeAt(current))
         saveDocument()
         refreshEditor()
     }

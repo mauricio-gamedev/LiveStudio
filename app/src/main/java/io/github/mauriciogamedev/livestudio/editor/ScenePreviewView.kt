@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -57,6 +58,23 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
         layerContainers.forEach { (id, container) ->
             container.interactionOverlay.setSelection(id == selectedId, container.isLocked)
         }
+    }
+
+    /** Changes only the page content zoom; the layer's canvas bounds remain unchanged. */
+    fun setLayerContentZoom(layerId: String, requestedZoom: Float): Float? {
+        val layer = scene?.layers?.firstOrNull { it.id == layerId } ?: return null
+        if (layer.kind != LayerKind.WEB && layer.kind != LayerKind.CHAT) return null
+
+        val previous = layer.contentZoom.coerceIn(MIN_CONTENT_ZOOM, MAX_CONTENT_ZOOM)
+        val updated = requestedZoom.coerceIn(MIN_CONTENT_ZOOM, MAX_CONTENT_ZOOM)
+        if (kotlin.math.abs(updated - previous) < 0.001f) return updated
+
+        layer.contentZoom = updated
+        val factor = updated / previous
+        (layerContainers[layerId]?.sourceView as? WebView)?.let { webView ->
+            runCatching { webView.zoomBy(factor) }
+        }
+        return updated
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -126,8 +144,10 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                 isLocked = layer.locked
                 isClickable = true
             }
+            val sourceView = createLayerView(layer)
+            container.sourceView = sourceView
             container.addView(
-                createLayerView(layer),
+                sourceView,
                 LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
 
@@ -162,6 +182,8 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.setSupportZoom(true)
+                setInitialScale((layer.contentZoom.coerceIn(MIN_CONTENT_ZOOM, MAX_CONTENT_ZOOM) * 100f).roundToInt())
                 webViewClient = WebViewClient()
                 webChromeClient = WebChromeClient()
                 val address = layer.content.trim()
@@ -213,10 +235,50 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
         var startWidth = layer.width
         var startHeight = layer.height
         var resizeScale = 1f
+        var zoomChanged = false
+        val supportsContentZoom = layer.kind == LayerKind.WEB || layer.kind == LayerKind.CHAT
+
+        val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                if (!supportsContentZoom || layer.locked) return false
+                mode = GestureMode.CONTENT_ZOOM
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val previous = layer.contentZoom.coerceIn(MIN_CONTENT_ZOOM, MAX_CONTENT_ZOOM)
+                val updated = (previous * detector.scaleFactor).coerceIn(MIN_CONTENT_ZOOM, MAX_CONTENT_ZOOM)
+                if (kotlin.math.abs(updated - previous) >= 0.001f) {
+                    val ratio = updated / previous
+                    (container.sourceView as? WebView)?.let { webView ->
+                        runCatching { webView.zoomBy(ratio) }
+                    }
+                    layer.contentZoom = updated
+                    zoomChanged = true
+                }
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                if (zoomChanged) onLayerChanged?.invoke()
+                zoomChanged = false
+                mode = GestureMode.NONE
+            }
+        })
 
         overlay.setOnTouchListener { touched, event ->
             val canvasWidth = this@ScenePreviewView.width.toFloat().coerceAtLeast(1f)
             val canvasHeight = this@ScenePreviewView.height.toFloat().coerceAtLeast(1f)
+
+            if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                mode = if (supportsContentZoom && !layer.locked) {
+                    GestureMode.CONTENT_ZOOM
+                } else {
+                    GestureMode.NONE
+                }
+            }
+            scaleDetector.onTouchEvent(event)
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
@@ -236,7 +298,13 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                     touched.isPressed = true
                     true
                 }
+                MotionEvent.ACTION_POINTER_DOWN,
+                MotionEvent.ACTION_POINTER_UP -> true
+
                 MotionEvent.ACTION_MOVE -> {
+                    if (mode == GestureMode.CONTENT_ZOOM || scaleDetector.isInProgress) {
+                        return@setOnTouchListener true
+                    }
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
                     when (mode) {
@@ -259,7 +327,8 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                                 container.scaleY = resizeScale
                             }
                         }
-                        GestureMode.NONE -> Unit
+                        GestureMode.NONE,
+                        GestureMode.CONTENT_ZOOM -> Unit
                     }
                     true
                 }
@@ -279,7 +348,8 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                             layer.centerX = layer.centerX.coerceIn(layer.width / 2f, 1f - layer.width / 2f)
                             layer.centerY = layer.centerY.coerceIn(layer.height / 2f, 1f - layer.height / 2f)
                         }
-                        GestureMode.NONE -> Unit
+                        GestureMode.NONE,
+                        GestureMode.CONTENT_ZOOM -> Unit
                     }
                     container.translationX = 0f
                     container.translationY = 0f
@@ -289,8 +359,10 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                     container.requestLayout()
                     touched.isPressed = false
                     this@ScenePreviewView.requestDisallowInterceptTouchEvent(false)
-                    mode = GestureMode.NONE
-                    onLayerChanged?.invoke()
+                    if (mode != GestureMode.CONTENT_ZOOM) {
+                        mode = GestureMode.NONE
+                        onLayerChanged?.invoke()
+                    }
                     touched.performClick()
                     true
                 }
@@ -301,6 +373,8 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
                     container.scaleY = 1f
                     touched.isPressed = false
                     this@ScenePreviewView.requestDisallowInterceptTouchEvent(false)
+                    if (zoomChanged) onLayerChanged?.invoke()
+                    zoomChanged = false
                     mode = GestureMode.NONE
                     true
                 }
@@ -329,11 +403,17 @@ class ScenePreviewView(context: Context) : FrameLayout(context) {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
-    private enum class GestureMode { NONE, MOVE, RESIZE }
+    private enum class GestureMode { NONE, MOVE, RESIZE, CONTENT_ZOOM }
 
     private class LayerContainer(context: Context) : FrameLayout(context) {
         lateinit var interactionOverlay: LayerInteractionOverlay
+        var sourceView: View? = null
         var isLocked: Boolean = false
+    }
+
+    private companion object {
+        const val MIN_CONTENT_ZOOM = 0.5f
+        const val MAX_CONTENT_ZOOM = 3.0f
     }
 
     private class LayerInteractionOverlay(context: Context) : View(context) {

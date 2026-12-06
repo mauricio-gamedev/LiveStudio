@@ -7,7 +7,7 @@
 - editor/ScenePreviewView.kt: scene preview, source wrappers and a dedicated touch surface for editing.
 - MainActivity.kt: source picker, scenes, layer panel, RTMP settings and capture consent.
 
-Scene dimensions are normalized to the canvas. A portrait TikTok canvas is 9:16; the screen/game layer is 16:9 inside it. The editor uses one-finger drag for move and a visible corner handle for ratio-preserving resize.
+Scene dimensions are normalized to the canvas. A portrait TikTok canvas is 9:16; the screen/game layer is 16:9 inside it. The editor uses one-finger drag for move and a visible corner handle for ratio-preserving resize. Web/chat page zoom is stored separately from layer geometry and controlled with editor buttons or a two-finger pinch. The layer list is displayed front-to-back; its actions move a source one step, bring it to the front, or send it to the back. Scene.layers is ordered back-to-front, and the preview renders later entries above earlier entries.
 
 ## Current capture and transport path
 
