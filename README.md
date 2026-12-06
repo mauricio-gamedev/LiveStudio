@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.8.0
+## Estado atual — 0.9.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -20,7 +20,7 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Serviço de primeiro plano com MediaProjection e áudio interno/microfone conforme permissões e políticas Android.
 - Compositor independente em 720 × 1280: a captura do jogo aparece somente dentro da camada CAPTURE 16:9; fundo, imagens, texto, QR e snapshots Web/chat seguem a ordem das camadas. A interface do Live Studio não é usada como fonte do encoder.
 - Web/chat usam a mesma dimensão de viewport em pixels da prévia do editor antes de serem reduzidos para o canvas final, mantendo o zoom e o layout CSS mais próximos entre editor e transmissão.
-- Modo Tela Segura acionável pelo editor ou pela notificação persistente: substitui todas as camadas por uma tela neutra e troca a fonte de áudio por NoAudioSource enquanto estiver ativo. A transmissão RTMP continua conectada.
+- Modo Tela Segura acionável pelo editor ou pela notificação persistente: substitui todas as camadas por uma tela neutra e bloqueia o microfone físico. No Android 10+, mantém a captura do áudio interno compatível de jogos e mídia; antes do Android 10, envia silêncio. A transmissão RTMP continua conectada.
 - A Tela Segura aceita uma imagem escolhida pelo usuário, armazena a referência local e a exibe preservando a proporção completa do arquivo, sem cortes. A imagem pode ser trocada ou removida durante a live.
 - A prévia 0.8.0 usa uma chave de assinatura persistente configurada por GitHub Actions secrets, para permitir futuras atualizações por cima sem desinstalação.
 - Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
@@ -34,7 +34,7 @@ Em Android 10+, o áudio interno é tentado junto com o microfone via AudioPlayb
 ## Stack
 
 - Kotlin e Android SDK nativo.
-- RootEncoder 2.8.1 (Apache-2.0) para codificação e transporte RTMP/RTMPS.
+- RootEncoder 2.8.2 (Apache-2.0) para codificação e transporte RTMP/RTMPS.
 - ZXing Core para QR Codes.
 - Android MediaProjection para captura de tela.
 - Android Keystore + AES/GCM para segredos de transmissão.
@@ -68,9 +68,15 @@ Samsung Galaxy S21 FE 5G. 720p30 é um perfil inicial, não uma garantia de esta
 
 ## Expansão 0.8.0 — Ritmo de saída e diagnóstico
 
-- O compositor agora agenda os quadros por uma linha do tempo fixa de 30 FPS. O tempo de desenho não é mais somado a uma espera extra de 33 ms depois de cada quadro.
-- O app mede FPS real do compositor, duração do último quadro e prazos de renderização perdidos.
-- Atualização de snapshots Web/chat reduzida de 200 ms para 400 ms para diminuir o trabalho de desenho na thread principal.
-- Novo painel de diagnóstico ao vivo: bitrate enviado, duração estimada da fila RTMP, congestão da fila, classificação de throughput, quadros descartados pelo RTMP, FPS do compositor e prazos perdidos.
-- O painel mede o lado transmissor; não altera nem lê o buffer interno do player receptor. O atraso/cache de envio RTMP não é usado como substituto do buffer de reprodução.
-- O pacote `.preview.fixed` e a chave de assinatura permanecem os mesmos; a versão 0.8.0 deve atualizar por cima da 0.7.0.
+- O compositor agenda os quadros por uma linha do tempo fixa de 30 FPS e mede FPS real, duração do último quadro e prazos de renderização perdidos.
+- O painel de diagnóstico mostra bitrate enviado, duração estimada da fila RTMP, congestão, classificação de throughput e descartes do transmissor.
+- O pacote `.preview.fixed` e a chave de assinatura permanecem os mesmos; as atualizações deste canal são instaladas por cima.
+
+## Expansão 0.9.0 — Menos trabalho por quadro e Tela Segura com áudio interno
+
+- A captura da tela é drenada continuamente, mas os pixels são copiados para o compositor no máximo uma vez por intervalo de saída de 30 FPS. Isso evita copiar 60 quadros por segundo para uma transmissão de 30 FPS.
+- O ImageReader usa dois buffers em vez de três, e o buffer de pixels é reutilizado. Frames incompletos são descartados em vez de reutilizados parcialmente.
+- Camadas visíveis, retângulos, geometrias de imagem e layouts de texto são preparados uma vez por sessão, removendo filtros, layouts e objetos de desenho desnecessários do loop de 30 FPS.
+- O diagnóstico inclui também a quantidade de pacotes na fila de envio RTMP.
+- Ao ativar a Tela Segura, a imagem da cena é ocultada e o microfone físico é bloqueado. No Android 10+, áudio interno compatível continua sendo capturado; versões anteriores enviam silêncio durante a Tela Segura.
+- Resolução, 30 FPS, codificador, intervalo de keyframe, limites do bitrate e identidade de instalação/assinatura são preservados nesta expansão.
