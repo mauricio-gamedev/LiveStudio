@@ -415,9 +415,8 @@ class SceneCompositor(
 
     private fun copyLatestCaptureFrame(reader: ImageReader) {
         synchronized(renderLock) {
-            // The screen may produce 60 Hz frames, but the RTMP encoder consumes 30 Hz.
-            // Always acquire/close the latest image to drain ImageReader, then copy at
-            // most one frame per output interval instead of doing twice the memory work.
+            // Always drain the newest ImageReader image, but copy pixels only at the
+            // configured output cadence so the capture path cannot outrun the encoder.
             val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
             try {
                 val now = SystemClock.elapsedRealtimeNanos()
