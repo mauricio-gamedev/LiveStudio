@@ -95,13 +95,13 @@ jobs:
             echo "LIVE_STUDIO_KEY_PASSWORD=$LIVE_STUDIO_KEYSTORE_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+      - name: Test bitrate controller and build debug APK
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
       - name: Upload debug APK
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: LiveStudio-0.9.0-preview
+          name: LiveStudio-1.0.0-preview
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
