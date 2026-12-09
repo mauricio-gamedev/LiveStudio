@@ -2,18 +2,18 @@
 
 ## Current milestone
 
-0.9.0 — Compositor allocation/capture pacing and microphone-only privacy mute
+1.0.0 — Sustained bitrate control, 720p60 output and sender diagnostics
 
 ## Implemented
 
-- SceneCompositor targets a fixed 30 FPS timeline with absolute Handler deadlines; render duration is no longer added to a new 33 ms delay after every frame.
+- SceneCompositor uses an absolute rational frame timeline for configured FPS; the 60 FPS profile distributes deadlines across 16/17 ms, and render duration is not added to each interval.
 - Renderer tracks actual output FPS, per-frame render duration and missed frame deadlines.
 - Web/chat snapshots refresh at 400 ms rather than 200 ms to reduce main-thread drawing pressure.
-- A live diagnostics panel reports outgoing bitrate, estimated RTMP sender-queue duration, queue congestion, throughput classification, dropped RTMP frames, compositor FPS and missed render deadlines.
+- A live diagnostics panel reports measured outgoing bitrate and current video target, sender queue duration/items/capacity, queue congestion, throughput classification, dropped RTMP frames, compositor FPS, RTMP-sent FPS, missed render deadlines and Android thermal status.
 - Does not use RootEncoder setDelay/cache delay as a supposed fix for receiver buffering; it would only increase latency before sending.
 - RootEncoder upgraded to 2.8.2, including its TCP resolved-address fallback improvements.
-- RTMP video starts at 2.8 Mb/s instead of 3.5 Mb/s and adapts from the encoder's outbound send-queue statistics. The configured video range is 1.0–2.8 Mb/s; the audio budget is included in adapter measurements and excluded from the video target passed to MediaCodec.
-- Queue-aware bitrate recovery probes are spaced 30 minutes apart, limiting repeated bitrate changes on Samsung devices while still allowing the target to recover when network capacity improves.
+- 720p60 starts at 3.8 Mb/s video, adapts from 1.6 to 4.5 Mb/s, and retains 128 kb/s AAC. If MediaCodec rejects 60 FPS at 720 × 1280, the service retries at 720p30 with 2.8 Mb/s initial video and a 1.0–3.5 Mb/s range.
+- StableBitrateController replaces the old 30-minute ceiling adapter. A single transient sample does not lower bitrate; sustained queue pressure, high occupancy, queued delay or new packet drops trigger bounded reductions. Eight healthy samples recover bitrate gradually with cooldowns.
 - The microphone can be enabled or disabled before starting a live; the preference persists locally and the control is locked while streaming.
 - On Android 10+, microphone-off uses a dedicated internal-playback-only source, keeping compatible game audio while not opening the physical microphone. On earlier Android versions, microphone-off sends no audio.
 - New scenes default to portrait 9:16, matching the TikTok live target.
@@ -60,17 +60,17 @@ GitHub Actions is the build gate. Push builds require the persistent signing sec
 
 ## 0.9.0 performance work
 
-- ImageReader callbacks continue acquiring the latest image to drain stale buffers, but pixel copying is throttled to the 30 FPS output cadence.
+- ImageReader callbacks continue acquiring the latest image to drain stale buffers, but pixel copying is throttled to the configured 30/60 FPS output cadence.
 - ImageReader now retains two full-resolution buffers. Incomplete row copies are discarded instead of mixing new and stale pixels.
 - A reusable ByteBuffer replaces per-frame wrapper allocation.
 - Visible layers and destination rectangles are precomputed per session. Static image geometry and text StaticLayouts are cached before the render loop.
 - Paint objects used by the privacy slate and capture placeholder are reused.
 - RTMP diagnostics also show the number of queued packets.
-- No arbitrary reduction to resolution/FPS or unmeasured bitrate tuning was applied; preserve 720p30 and gather live queue/drop metrics before changing the network profile.
+- The 1.0.0 profile keeps 720p resolution and targets 60 FPS; the queue remains at RootEncoder's default 400 packets because increasing it blindly can accumulate more stale frames and latency. Gather live queue/drop/thermal metrics before making further network or resolution changes.
 
 ## Next steps
 
-1. Confirm CI build and inspect the generated APK, then install over 0.8.0 without uninstalling.
+1. Confirm CI unit tests and signed build, then install 1.0.0 over 0.9.0 without uninstalling.
 2. Test RTMP with Restream credentials, then verify TikTok receives only the scene layers and not the editor or Android system UI.
 3. Test capture centering and confirm the source remains horizontal 16:9 inside the 9:16 canvas.
 4. Test full-bleed background image cropping and normal image-overlay resizing on device.
@@ -78,6 +78,18 @@ GitHub Actions is the build gate. Push builds require the persistent signing sec
 6. Verify the safe slate from the in-app button and from the foreground notification while the game is in front; confirm the physical microphone is blocked, compatible internal audio continues on Android 10+, and the saved microphone preference is restored when leaving the slate.
 7. Confirm the RTMP session remains connected during privacy toggles and that no scene layer is exposed while the slate is active.
 8. Confirm the custom privacy image persists after closing/reopening the app and survives a live session restart.
-9. Verify the 0.9.0 APK updates over 0.8.0 in place with the fixed signing certificate.
+9. Verify the 1.0.0 APK updates over 0.9.0 in place with the fixed signing certificate.
 10. Implement radio mode as a separate local-playlist and audio-mixing pipeline with now-playing artwork.
 11. Add camera, local recording, audio meters and chat provider authentication.
+
+
+## 1.0.0 sustained stability work
+
+- Preferred encoder profile is 720 × 1280 at 60 FPS; if MediaCodec refuses the profile during preparation, retry with 720p30 instead of aborting the live.
+- Render scheduling uses frame-index deadlines derived from configured FPS, avoiding a fixed rounded millisecond interval.
+- Capture pixel copying follows active output FPS using elapsedRealtimeNanos.
+- StableBitrateController was added with unit tests for transient congestion, sustained backoff, dropped frames, gradual recovery and minimum bitrate floor.
+- Target video bitrate starts at 3.8 Mb/s with 1.6–4.5 Mb/s range at 60 FPS; 30 FPS fallback uses 2.8 Mb/s with 1.0–3.5 Mb/s range.
+- Sender diagnostics include target FPS/bitrate, sent video FPS, queue capacity, and device thermal status.
+- Up to three RTMP reconnection attempts are configured for transient connection failures.
+- GitHub Actions runs unit tests before assembling the signed debug APK.
