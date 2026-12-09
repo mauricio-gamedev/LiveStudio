@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTMP/RTMPS. O projeto tem identidade e implementação próprias.
 
-## Estado atual — 0.9.0
+## Estado atual — 1.0.0
 
 - Editor de cenas 16:9 e 9:16 com fontes organizadas por camadas.
 - Novas cenas começam em 9:16, para o TikTok.
@@ -22,8 +22,8 @@ Aplicativo Android nativo para criação de cenas e transmissão ao vivo por RTM
 - Web/chat usam a mesma dimensão de viewport em pixels da prévia do editor antes de serem reduzidos para o canvas final, mantendo o zoom e o layout CSS mais próximos entre editor e transmissão.
 - Modo Tela Segura acionável pelo editor ou pela notificação persistente: substitui todas as camadas por uma tela neutra e bloqueia o microfone físico. No Android 10+, mantém a captura do áudio interno compatível de jogos e mídia; antes do Android 10, envia silêncio. A transmissão RTMP continua conectada.
 - A Tela Segura aceita uma imagem escolhida pelo usuário, armazena a referência local e a exibe preservando a proporção completa do arquivo, sem cortes. A imagem pode ser trocada ou removida durante a live.
-- A prévia 0.8.0 usa uma chave de assinatura persistente configurada por GitHub Actions secrets, para permitir futuras atualizações por cima sem desinstalação.
-- Perfil inicial: 720 × 1280, 30 FPS, H.264/AAC.
+- A prévia 1.0.0 usa uma chave de assinatura persistente configurada por GitHub Actions secrets, para permitir futuras atualizações por cima sem desinstalação.
+- Perfil preferencial: 720 × 1280, 60 FPS, H.264/AAC; se o encoder do aparelho não aceitar esse perfil, o app tenta 720p30 automaticamente.
 
 ## Limites importantes desta versão
 
@@ -54,7 +54,7 @@ O workflow .github/workflows/bootstrap-source.yml assina os builds de push com u
 
 ## Primeiro dispositivo de validação
 
-Samsung Galaxy S21 FE 5G. 720p30 é um perfil inicial, não uma garantia de estabilidade térmica ou de rede. 1080p e 60 FPS serão avaliados depois de medições reais.
+Samsung Galaxy S21 FE 5G. A versão 1.0.0 prioriza 720p60, mas estabilidade térmica e upload sustentado precisam ser validados em uma live de vários minutos. O app expõe FPS do compositor/RTMP e status térmico para localizar quedas.
 
 
 ## Expansão 0.8.0
@@ -80,3 +80,16 @@ Samsung Galaxy S21 FE 5G. 720p30 é um perfil inicial, não uma garantia de esta
 - O diagnóstico inclui também a quantidade de pacotes na fila de envio RTMP.
 - Ao ativar a Tela Segura, a imagem da cena é ocultada e o microfone físico é bloqueado. No Android 10+, áudio interno compatível continua sendo capturado; versões anteriores enviam silêncio durante a Tela Segura.
 - Resolução, 30 FPS, codificador, intervalo de keyframe, limites do bitrate e identidade de instalação/assinatura são preservados nesta expansão.
+
+
+## Expansão 1.0.0 — estabilidade sustentada e 60 FPS
+
+- Perfil de saída preferencial 720 × 1280 a 60 FPS, com cadência fracionária de 16/17 ms para evitar deriva. Se MediaCodec rejeitar 60 FPS, o app tenta automaticamente 720p30 e informa o fallback.
+- Bitrate de vídeo inicial de 3,8 Mb/s, com teto adaptativo de 4,5 Mb/s e piso de 1,6 Mb/s para o perfil 60 FPS; o áudio AAC continua em 128 kb/s.
+- O antigo adaptador com teto de recuperação de 30 minutos foi substituído por um controle com histerese: uma oscilação isolada não reduz o bitrate, congestionamento sustentado ou pacotes descartados provocam redução em etapas, e períodos estáveis recuperam o bitrate gradualmente.
+- A fila padrão do RootEncoder permanece em 400 pacotes. Ela já pode representar vários segundos de mídia; aumentá-la sem medir só permite acumular mais atraso. O app não usa cache de atraso de envio como buffer de reprodução.
+- O RTMP recebe até três tentativas automáticas de reconexão em falhas transitórias.
+- O painel mostra bitrate real/alvo, fila em milissegundos e pacotes/capacidade, FPS do compositor e dos quadros enviados ao RTMP, prazos perdidos, descartes e estado térmico Android.
+- CI executa os testes unitários desse controlador antes de gerar o APK.
+
+A transmissão continua em 720p; 60 FPS melhora a fluidez, mas não aumenta a resolução. A resolução escolhida pelo player da plataforma ainda pode variar conforme a rede e a transcodificação do serviço.
