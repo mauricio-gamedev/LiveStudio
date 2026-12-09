@@ -185,7 +185,7 @@ class MainActivity : Activity() {
         brand.addView(label("LIVE STUDIO", 20, textPrimary, bold = true))
         brand.addView(label("ESTÚDIO DE TRANSMISSÃO MOBILE", 9, textSecondary, bold = true), margins(top = 2))
         row.addView(brand, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(chip("VERSÃO 0.9", null, highlighted = true))
+        row.addView(chip("VERSÃO 1.0", null, highlighted = true))
         return row
     }
 
@@ -1058,7 +1058,12 @@ class MainActivity : Activity() {
                 val bitrate = diagnostics.getLong(LiveStreamService.KEY_DIAG_SEND_BITRATE_BPS, 0L)
                 val queueMs = diagnostics.getLong(LiveStreamService.KEY_DIAG_QUEUE_DELAY_MS, -1L)
                 val queueItems = diagnostics.getInt(LiveStreamService.KEY_DIAG_QUEUE_ITEMS, 0)
+                val queueCapacity = diagnostics.getInt(LiveStreamService.KEY_DIAG_QUEUE_CAPACITY, 400)
                 val queuePercent = diagnostics.getFloat(LiveStreamService.KEY_DIAG_QUEUE_PERCENT, 0f)
+                val targetFps = diagnostics.getInt(LiveStreamService.KEY_DIAG_TARGET_FPS, 0)
+                val senderFps = diagnostics.getInt(LiveStreamService.KEY_DIAG_SENDER_FPS, 0)
+                val targetVideoBitrate = diagnostics.getInt(LiveStreamService.KEY_DIAG_TARGET_VIDEO_BPS, 0)
+                val thermal = diagnostics.getString(LiveStreamService.KEY_DIAG_THERMAL_STATUS, "UNKNOWN") ?: "UNKNOWN"
                 val throughput = diagnostics.getString(LiveStreamService.KEY_DIAG_THROUGHPUT, "UNKNOWN")
                 val droppedVideo = diagnostics.getLong(LiveStreamService.KEY_DIAG_DROPPED_VIDEO_FRAMES, 0L)
                 val droppedAudio = diagnostics.getLong(LiveStreamService.KEY_DIAG_DROPPED_AUDIO_FRAMES, 0L)
@@ -1071,17 +1076,23 @@ class MainActivity : Activity() {
                     "SUFFICIENT" -> "upload suficiente"
                     else -> "avaliando upload"
                 }
-                "Envio %.2f Mbps • fila %s (%.0f%%, %d pacotes) • %s\nCompositor %d FPS • quadro %d ms • prazos perdidos %d\nDescartes RTMP: %d vídeo / %d áudio".format(
+                "Envio %.2f Mbps • alvo %.2f Mbps • %s\nFila %s • %d/%d pacotes (%.0f%%) • %s\nFPS: compositor %d / RTMP %d • alvo %d • quadro %d ms • prazos perdidos %d\nDescartes RTMP: %d vídeo / %d áudio • térmica %s".format(
                     bitrate / 1_000_000f,
+                    targetVideoBitrate / 1_000_000f,
+                    statusText,
                     queueText,
-                    queuePercent,
                     queueItems,
+                    queueCapacity,
+                    queuePercent,
                     statusText,
                     renderFps,
+                    senderFps,
+                    targetFps,
                     renderMs,
                     missed,
                     droppedVideo,
-                    droppedAudio
+                    droppedAudio,
+                    thermal
                 )
             }
         }

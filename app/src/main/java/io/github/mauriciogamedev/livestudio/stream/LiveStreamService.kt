@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import com.pedro.common.ConnectChecker
 import com.pedro.common.StreamingStatsReport
 import com.pedro.encoder.input.sources.audio.AudioSource
@@ -22,7 +23,6 @@ import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import io.github.mauriciogamedev.livestudio.data.SceneSnapshotCodec
 import com.pedro.library.generic.GenericStream
-import com.pedro.library.util.QueueAwareBitrateAdapter
 
 /**
  * Owns one user-consented screen-capture session and the RTMP publisher.
@@ -35,7 +35,12 @@ class LiveStreamService : Service(), ConnectChecker {
     private var sceneCompositor: SceneCompositor? = null
     private var privacyScreenEnabled = false
     private var microphoneEnabled = true
-    private var bitrateAdapter: QueueAwareBitrateAdapter? = null
+    private var bitrateController: StableBitrateController? = null
+    private var activeStreamConfig: StreamConfig? = null
+    private var lastReportedDroppedVideoFrames = 0L
+    private var lastReportedDroppedAudioFrames = 0L
+    private var lastReportedSentVideoFrames = 0L
+    private var reconnectAttempts = 0
     private var finished = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -57,14 +62,19 @@ class LiveStreamService : Service(), ConnectChecker {
         finished = false
         privacyScreenEnabled = false
         microphoneEnabled = intent.getBooleanExtra(EXTRA_MICROPHONE_ENABLED, true)
-        bitrateAdapter = null
+        bitrateController = null
+        activeStreamConfig = null
+        lastReportedDroppedVideoFrames = 0L
+        lastReportedDroppedAudioFrames = 0L
+        lastReportedSentVideoFrames = 0L
+        reconnectAttempts = 0
         getSharedPreferences(DIAGNOSTICS_PREFERENCES, MODE_PRIVATE).edit().clear().apply()
         try {
             startForegroundForCapture()
             val credentials = StreamCredentialStore(this).load()
                 ?: throw IllegalStateException("Configure servidor RTMP e chave antes de iniciar.")
-            val config = StreamConfig(credentials.serverUrl, credentials.streamKey)
-            val endpoint = config.buildEndpoint()
+            val requestedConfig = StreamConfig(credentials.serverUrl, credentials.streamKey)
+            val endpoint = requestedConfig.buildEndpoint()
             val scene = SceneSnapshotCodec.decode(intent.getStringExtra(EXTRA_SCENE_JSON))
                 ?: throw IllegalStateException("Não foi possível carregar a cena selecionada para a transmissão.")
 
@@ -91,18 +101,38 @@ class LiveStreamService : Service(), ConnectChecker {
             // Keep the instance owned by the service before preparation so every
             // failure path releases codecs, sources and GL resources.
             stream = publisher
+            var config = requestedConfig
             publisher.getGlInterface().setForceRender(true, config.framesPerSecond)
-            publishStatus(STATUS_PREPARING, "Preparando codificação e composição da cena…")
+            publishStatus(STATUS_PREPARING, "Preparando codificação 720p60…")
 
-            val videoReady = publisher.prepareVideo(
-                config.width,
-                config.height,
-                config.videoBitrateBps,
-                config.framesPerSecond,
-                iFrameInterval = config.keyFrameIntervalSeconds,
-                rotation = 0
-            )
-            if (!videoReady) throw IllegalStateException("O codificador de vídeo não aceitou 720p vertical.")
+            fun prepareVideo(candidate: StreamConfig): Boolean = runCatching {
+                publisher.prepareVideo(
+                    candidate.width,
+                    candidate.height,
+                    candidate.videoBitrateBps,
+                    candidate.framesPerSecond,
+                    iFrameInterval = candidate.keyFrameIntervalSeconds,
+                    rotation = 0
+                )
+            }.getOrDefault(false)
+
+            var videoReady = prepareVideo(config)
+            if (!videoReady && config.framesPerSecond > 30) {
+                // Some hardware encoders reject 60 FPS at this portrait size. Retry with
+                // a fresh 30 FPS MediaCodec configuration instead of failing the entire live.
+                config = config.copy(
+                    framesPerSecond = 30,
+                    videoBitrateBps = 2_800_000,
+                    minimumVideoBitrateBps = 1_000_000,
+                    maximumVideoBitrateBps = 3_500_000
+                )
+                publisher.getGlInterface().setForceRender(true, config.framesPerSecond)
+                videoReady = prepareVideo(config)
+                if (videoReady) {
+                    publishStatus(STATUS_PREPARING, "Encoder sem suporte estável a 60 FPS; usando 30 FPS.")
+                }
+            }
+            if (!videoReady) throw IllegalStateException("O codificador não aceitou 720p60 nem o fallback 720p30.")
 
             val audioReady = publisher.prepareAudio(
                 44_100,
@@ -113,18 +143,18 @@ class LiveStreamService : Service(), ConnectChecker {
             )
             if (!audioReady) throw IllegalStateException("Não foi possível preparar a captura de áudio.")
 
-            bitrateAdapter = QueueAwareBitrateAdapter(
-                config.videoBitrateBps + config.audioBitrateBps,
-                config.minimumVideoBitrateBps + config.audioBitrateBps,
-                config.bitrateProbeIntervalSeconds,
-                QueueAwareBitrateAdapter.Listener { totalBitrate ->
-                    val videoBitrate = (totalBitrate - config.audioBitrateBps)
-                        .coerceIn(config.minimumVideoBitrateBps, config.videoBitrateBps)
-                    if (!finished && publisher.isStreaming) {
-                        runCatching { publisher.setVideoBitrateOnFly(videoBitrate) }
-                    }
-                }
+            activeStreamConfig = config
+            bitrateController = StableBitrateController(
+                minimumVideoBitrateBps = config.minimumVideoBitrateBps,
+                maximumVideoBitrateBps = config.maximumVideoBitrateBps,
+                initialVideoBitrateBps = config.videoBitrateBps
             )
+            publisher.getStreamClient().setReTries(3)
+            getSharedPreferences(DIAGNOSTICS_PREFERENCES, MODE_PRIVATE).edit()
+                .putInt(KEY_DIAG_TARGET_FPS, config.framesPerSecond)
+                .putInt(KEY_DIAG_QUEUE_CAPACITY, publisher.getStreamClient().getCacheSize())
+                .putInt(KEY_DIAG_TARGET_VIDEO_BPS, config.videoBitrateBps)
+                .apply()
 
             // The scene is already portrait at the encoder input. Prevent RootEncoder's
             // camera-oriented default transform from rotating this software-rendered frame.
@@ -294,7 +324,8 @@ class LiveStreamService : Service(), ConnectChecker {
         sceneCompositor?.release()
         sceneCompositor = null
 
-        bitrateAdapter = null
+        bitrateController = null
+        activeStreamConfig = null
         val publisher = stream
         stream = null
         runCatching {
@@ -353,7 +384,6 @@ class LiveStreamService : Service(), ConnectChecker {
 
     override fun onStreamingStats(report: StreamingStatsReport?) {
         if (finished || report == null) return
-        bitrateAdapter?.onStreamingStats(report)
 
         val publisher = stream ?: return
         val sender = publisher.getStreamClient()
@@ -364,26 +394,77 @@ class LiveStreamService : Service(), ConnectChecker {
         } else {
             -1L
         }
+
+        val droppedVideo = sender.getDroppedVideoFrames()
+        val droppedAudio = sender.getDroppedAudioFrames()
+        val newDrops = (droppedVideo - lastReportedDroppedVideoFrames).coerceAtLeast(0L) +
+            (droppedAudio - lastReportedDroppedAudioFrames).coerceAtLeast(0L)
+        lastReportedDroppedVideoFrames = droppedVideo
+        lastReportedDroppedAudioFrames = droppedAudio
+
+        val targetBitrate = bitrateController?.onStats(report, newDrops)
+        if (targetBitrate != null && !finished && publisher.isStreaming) {
+            runCatching { publisher.setVideoBitrateOnFly(targetBitrate) }
+        }
+
+        val sentVideoFrames = sender.getSentVideoFrames()
+        val sentFps = (sentVideoFrames - lastReportedSentVideoFrames).coerceAtLeast(0L).toInt()
+        lastReportedSentVideoFrames = sentVideoFrames
+        val config = activeStreamConfig
+        val thermalStatus = currentThermalStatusName()
         getSharedPreferences(DIAGNOSTICS_PREFERENCES, MODE_PRIVATE).edit()
             .putLong(KEY_DIAG_SEND_BITRATE_BPS, measuredBitrate)
             .putInt(KEY_DIAG_QUEUE_ITEMS, sender.getItemsInCache())
+            .putInt(KEY_DIAG_QUEUE_CAPACITY, sender.getCacheSize())
             .putLong(KEY_DIAG_QUEUE_BYTES, report.queueBytesOut)
             .putLong(KEY_DIAG_QUEUE_DELAY_MS, queuedDelayMs)
             .putFloat(KEY_DIAG_QUEUE_PERCENT, report.queueCongestionPercent)
             .putString(KEY_DIAG_THROUGHPUT, report.throughput.name)
-            .putLong(KEY_DIAG_DROPPED_VIDEO_FRAMES, sender.getDroppedVideoFrames())
-            .putLong(KEY_DIAG_DROPPED_AUDIO_FRAMES, sender.getDroppedAudioFrames())
+            .putLong(KEY_DIAG_DROPPED_VIDEO_FRAMES, droppedVideo)
+            .putLong(KEY_DIAG_DROPPED_AUDIO_FRAMES, droppedAudio)
             .putInt(KEY_DIAG_RENDER_FPS, renderer?.fps ?: 0)
+            .putInt(KEY_DIAG_SENDER_FPS, sentFps)
             .putLong(KEY_DIAG_RENDER_FRAME_MS, renderer?.lastFrameDurationMs ?: 0L)
             .putLong(KEY_DIAG_RENDER_MISSED, renderer?.missedFrameDeadlines ?: 0L)
+            .putInt(KEY_DIAG_TARGET_FPS, config?.framesPerSecond ?: 0)
+            .putInt(KEY_DIAG_TARGET_VIDEO_BPS, bitrateController?.targetVideoBitrateBps ?: 0)
+            .putString(KEY_DIAG_THERMAL_STATUS, thermalStatus)
             .apply()
 
         sendBroadcast(Intent(ACTION_DIAGNOSTICS).setPackage(packageName))
     }
 
+    private fun currentThermalStatusName(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "UNAVAILABLE"
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        return when (powerManager.currentThermalStatus) {
+            PowerManager.THERMAL_STATUS_NONE -> "NORMAL"
+            PowerManager.THERMAL_STATUS_LIGHT -> "LIGHT"
+            PowerManager.THERMAL_STATUS_MODERATE -> "MODERATE"
+            PowerManager.THERMAL_STATUS_SEVERE -> "SEVERE"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "CRITICAL"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "EMERGENCY"
+            PowerManager.THERMAL_STATUS_SHUTDOWN -> "SHUTDOWN"
+            else -> "UNKNOWN"
+        }
+    }
+
     override fun onConnectionFailed(reason: String) {
+        val retryScheduled = runCatching {
+            stream?.getStreamClient()?.reTry(2_000L, reason, null) == true
+        }.getOrDefault(false)
+        if (retryScheduled) {
+            reconnectAttempts++
+            mainHandler.post {
+                publishStatus(
+                    STATUS_CONNECTING,
+                    "Conexão instável • tentando reconectar ($reconnectAttempts/3)…"
+                )
+            }
+            return
+        }
         mainHandler.post {
-            finishSession(STATUS_ERROR, "Falha na conexão. Confira servidor, chave e rede.", stopProjection = true)
+            finishSession(STATUS_ERROR, "Falha na conexão após as tentativas automáticas. Confira o servidor e a rede.", stopProjection = true)
         }
     }
 
@@ -430,6 +511,11 @@ class LiveStreamService : Service(), ConnectChecker {
         const val STATUS_PREFERENCES = "live_studio_stream_status"
         const val DIAGNOSTICS_PREFERENCES = "live_studio_stream_diagnostics"
         const val KEY_DIAG_SEND_BITRATE_BPS = "send_bitrate_bps"
+        const val KEY_DIAG_SENDER_FPS = "sender_fps"
+        const val KEY_DIAG_TARGET_FPS = "target_fps"
+        const val KEY_DIAG_TARGET_VIDEO_BPS = "target_video_bps"
+        const val KEY_DIAG_THERMAL_STATUS = "thermal_status"
+        const val KEY_DIAG_QUEUE_CAPACITY = "queue_capacity"
         const val KEY_DIAG_QUEUE_ITEMS = "queue_items"
         const val KEY_DIAG_QUEUE_BYTES = "queue_bytes"
         const val KEY_DIAG_QUEUE_DELAY_MS = "queue_delay_ms"

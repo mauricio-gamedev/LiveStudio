@@ -118,7 +118,10 @@ class SceneCompositor(
     @Volatile private var rendererFps = 0
     @Volatile private var lastRenderDurationMs = 0L
     @Volatile private var missedFrameDeadlines = 0L
-    private var nextFrameUptimeMs = 0L
+    private var frameTimelineStartUptimeMs = 0L
+    private var nextFrameIndex = 0L
+    private var lastCaptureCopyUptimeNs = 0L
+    private val captureCopyIntervalNanos = 1_000_000_000L / config.framesPerSecond.coerceAtLeast(1)
     private var renderWindowStartedAtMs = 0L
     private var renderWindowFrameCount = 0
 
@@ -156,16 +159,26 @@ class SceneCompositor(
             lastRenderDurationMs = (frameFinishedAtMs - frameStartedAtMs).coerceAtLeast(0L)
             updateRendererFps(frameFinishedAtMs)
 
-            // Use an absolute 30 FPS timeline. Waiting 33 ms after each render adds
-            // render time to every interval and silently reduces output FPS under load.
-            if (nextFrameUptimeMs == 0L) nextFrameUptimeMs = frameStartedAtMs
-            nextFrameUptimeMs += FRAME_INTERVAL_MS
-            if (nextFrameUptimeMs <= frameFinishedAtMs) {
-                val missed = ((frameFinishedAtMs - nextFrameUptimeMs) / FRAME_INTERVAL_MS) + 1L
-                missedFrameDeadlines += missed
-                nextFrameUptimeMs += missed * FRAME_INTERVAL_MS
+            // Keep an absolute frame timeline. Integer-millisecond deadlines are
+            // distributed from the rational FPS clock (1000/fps), so 60 FPS alternates
+            // 16/17 ms intervals instead of drifting at a fixed rounded interval.
+            if (frameTimelineStartUptimeMs == 0L) {
+                frameTimelineStartUptimeMs = frameStartedAtMs
+                nextFrameIndex = 1L
+            } else {
+                nextFrameIndex++
             }
-            renderHandler?.postAtTime(this, nextFrameUptimeMs)
+            var nextDeadline = frameTimelineStartUptimeMs +
+                (nextFrameIndex * 1_000L / config.framesPerSecond)
+            if (nextDeadline <= frameFinishedAtMs) {
+                val earliestFutureIndex =
+                    ((frameFinishedAtMs - frameTimelineStartUptimeMs) * config.framesPerSecond / 1_000L) + 1L
+                missedFrameDeadlines += (earliestFutureIndex - nextFrameIndex).coerceAtLeast(0L)
+                nextFrameIndex = earliestFutureIndex
+                nextDeadline = frameTimelineStartUptimeMs +
+                    (nextFrameIndex * 1_000L / config.framesPerSecond)
+            }
+            renderHandler?.postAtTime(this, nextDeadline)
         }
     }
 
@@ -260,10 +273,11 @@ class SceneCompositor(
         rendererFps = 0
         lastRenderDurationMs = 0L
         missedFrameDeadlines = 0L
-        nextFrameUptimeMs = 0L
+        frameTimelineStartUptimeMs = 0L
+        nextFrameIndex = 0L
         renderWindowStartedAtMs = 0L
         renderWindowFrameCount = 0
-        lastCaptureCopyUptimeMs = 0L
+        lastCaptureCopyUptimeNs = 0L
         running = true
         mainHandler.post(webRefreshRunnable)
         renderHandler?.post(renderRunnable)
@@ -406,8 +420,10 @@ class SceneCompositor(
             // most one frame per output interval instead of doing twice the memory work.
             val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
             try {
-                val now = SystemClock.uptimeMillis()
-                if (now - lastCaptureCopyUptimeMs < CAPTURE_COPY_INTERVAL_MS) return
+                val now = SystemClock.elapsedRealtimeNanos()
+                if (lastCaptureCopyUptimeNs != 0L &&
+                    now - lastCaptureCopyUptimeNs < captureCopyIntervalNanos
+                ) return
 
                 val plane = image.planes.firstOrNull() ?: return
                 if (plane.pixelStride < 4) return
@@ -434,7 +450,7 @@ class SceneCompositor(
                     capturePixelBuffer.position(0)
                     bitmap.copyPixelsFromBuffer(capturePixelBuffer)
                 }
-                lastCaptureCopyUptimeMs = now
+                lastCaptureCopyUptimeNs = now
             } catch (_: Exception) {
                 // A single dropped capture frame must not terminate the outgoing scene renderer.
             } finally {
@@ -655,8 +671,6 @@ class SceneCompositor(
     companion object {
         private const val CAPTURE_WIDTH = 1280
         private const val CAPTURE_HEIGHT = 720
-        private const val FRAME_INTERVAL_MS = 33L
-        private const val CAPTURE_COPY_INTERVAL_MS = 33L
         private const val WEB_REFRESH_INTERVAL_MS = 400L
     }
 }
