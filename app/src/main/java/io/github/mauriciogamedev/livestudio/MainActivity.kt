@@ -1076,7 +1076,7 @@ class MainActivity : Activity() {
                     "SUFFICIENT" -> "upload suficiente"
                     else -> "avaliando upload"
                 }
-                "Envio %.2f Mbps • alvo %.2f Mbps • %s\nFila %s • %d/%d pacotes (%.0f%%) • %s\nFPS: compositor %d / RTMP %d • alvo %d • quadro %d ms • prazos perdidos %d\nDescartes RTMP: %d vídeo / %d áudio • térmica %s".format(
+                "Envio %.2f Mbps • alvo %.2f Mbps • %s\nFila %s • %d/%d pacotes (%.0f%%)\nFPS: compositor %d / RTMP %d • alvo %d • quadro %d ms • prazos perdidos %d\nDescartes RTMP: %d vídeo / %d áudio • térmica %s".format(
                     bitrate / 1_000_000f,
                     targetVideoBitrate / 1_000_000f,
                     statusText,
@@ -1084,7 +1084,6 @@ class MainActivity : Activity() {
                     queueItems,
                     queueCapacity,
                     queuePercent,
-                    statusText,
                     renderFps,
                     senderFps,
                     targetFps,
