@@ -1,0 +1,12 @@
+.gradle/
+.idea/
+**/build/
+local.properties
+*.iml
+.DS_Store
+
+# Never commit Android signing material
+*.jks
+*.keystore
+*.p12
+signing/
